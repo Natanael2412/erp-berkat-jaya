@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Account;
+use App\Models\Journal;
 use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\PurchaseOrder;
@@ -14,8 +15,10 @@ use App\Models\Unit;
 use App\Models\User;
 use App\Services\ProductService;
 use App\Services\PurchaseService;
+use App\Services\ReportService;
 use App\Support\Accounts;
 use Database\Seeders\DemoSeeder;
+use Database\Seeders\FullYear2026Seeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -234,5 +237,65 @@ class FinalSmokeTest extends TestCase
             ));
             $this->assertGreaterThan(1, count($lines), "CSV {$url} harus berisi header dan minimal 1 baris data.");
         }
+    }
+
+    public function test_full_year_2026_seeder_maintains_complete_accounting_and_batch_integrity(): void
+    {
+        $this->seed(FullYear2026Seeder::class);
+
+        $todayStr = today()->toDateString();
+        $endOfToday = today()->endOfDay();
+        $monthStart = today()->startOfMonth();
+
+        // 1. Seluruh jurnal seimbang & tidak ada transaksi di masa depan
+        $journals = Journal::with('lines')->get();
+        $this->assertGreaterThan(0, $journals->count());
+        foreach ($journals as $j) {
+            $this->assertEqualsWithDelta($j->totalDebit(), $j->totalCredit(), 0.001, "Jurnal {$j->journal_number} tidak seimbang");
+            $this->assertLessThanOrEqual($todayStr, $j->journal_date->toDateString(), "Jurnal {$j->journal_number} bertanggal di masa depan");
+        }
+        $this->assertEquals(0, Sale::where('sale_date', '>', $endOfToday)->count());
+        $this->assertEquals(0, PurchaseOrder::where('order_date', '>', $todayStr)->count());
+        $this->assertEquals(0, StockMovement::where('movement_date', '>', $endOfToday)->count());
+
+        // 2. Neraca Saldo & Neraca seimbang per hari ini
+        $reports = app(ReportService::class);
+        $this->assertTrue($reports->trialBalance($todayStr)['balanced'], 'Neraca Saldo tidak seimbang');
+        $this->assertTrue($reports->balanceSheet($todayStr)['balanced'], 'Neraca tidak seimbang');
+
+        // 3. Persediaan buku besar (1-1300) == SUM(current_stock * current_hpp)
+        $stockValue = Product::all()->sum(fn (Product $p) => $p->stockValue());
+        $invLedger = Account::where('code', Accounts::PERSEDIAAN)->firstOrFail()->balance();
+        $this->assertEqualsWithDelta($stockValue, $invLedger, 1.0, 'Nilai kartu stok != saldo akun 1-1300');
+
+        // 4. Total sisa utang PO terbuka == saldo akun 2-1100 (Utang Usaha)
+        $openPayables = PurchaseOrder::with(PurchaseOrder::SUMMARY_RELATIONS)
+            ->where('status', '!=', 'cancelled')
+            ->get()
+            ->sum(fn (PurchaseOrder $po) => max(0, $po->outstandingAmount()));
+        $payableLedger = Account::where('code', Accounts::UTANG_USAHA)->firstOrFail()->balance();
+        $this->assertGreaterThan(0, $openPayables);
+        $this->assertEqualsWithDelta($openPayables, $payableLedger, 1.0, 'Total sisa utang PO != saldo akun 2-1100');
+
+        // 5. Bukti fitur batch write-off, retur batch eksplisit, payment_reference, dan void bulan berjalan
+        $this->assertGreaterThanOrEqual(1, ProductBatch::where('status', 'written_off')->count());
+        $this->assertGreaterThanOrEqual(1, ProductBatch::where('status', 'active')->whereNotNull('written_off_at')->count());
+        $this->assertGreaterThanOrEqual(2, StockMovement::where('type', 'write_off')->count());
+        $this->assertGreaterThanOrEqual(1, StockMovement::where('type', 'purchase_return')->whereNotNull('product_batch_id')->count());
+        $this->assertGreaterThan(0, Account::where('code', Accounts::BEBAN_WRITEOFF)->firstOrFail()->balance());
+
+        $this->assertGreaterThanOrEqual(
+            1,
+            Sale::where('sale_date', '>=', $monthStart)->whereNotNull('payment_reference')->count()
+        );
+        $this->assertGreaterThanOrEqual(
+            1,
+            Sale::where('sale_date', '>=', $monthStart)->where('status', 'void')->count()
+        );
+
+        // 6. Idempotent bila dijalankan dua kali
+        $countBefore = Product::count();
+        $this->seed(FullYear2026Seeder::class);
+        $this->assertEquals($countBefore, Product::count());
     }
 }

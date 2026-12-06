@@ -99,7 +99,7 @@ DB_DATABASE=erp_berkat_jaya
 DB_USERNAME=root
 DB_PASSWORD=
 ```
-*(Jalankan `php create_db.php` bila database `erp_berkat_jaya` belum dibuat di MySQL.)*
+*(Pastikan database `erp_berkat_jaya` sudah dibuat di MySQL, misalnya melalui HeidiSQL/phpMyAdmin dengan `CREATE DATABASE erp_berkat_jaya;`.)*
 
 ### 3. Migrasi & Pilihan Seeder Demo
 
@@ -112,12 +112,12 @@ Tersedia dua skenario seeder (seluruhnya memproses transaksi lewat service asli 
   ```
   Menyiapkan modal awal, 4 produk contoh (termasuk kabel rol fisik), PO + GR parsial/reject + retur + cicilan, transaksi POS (tunai, QRIS, void), dan beban operasional pada bulan berjalan sehingga Dashboard dan Laporan langsung berisi data aktif hari ini.
 
-- **Opsi B — Simulasi 1 Tahun Penuh (Januari – 29 Oktober 2026):**
+- **Opsi B — Simulasi 1 Tahun Penuh (Januari 2026 hingga Hari Ini):**
   ```bash
   php artisan migrate:fresh --seed
   php artisan db:seed --class=FullYear2026Seeder
   ```
-  Mensimulasikan siklus bisnis 10 bulan penuh (pengadaan bulanan, penerimaan, retur, cicilan/pelunasan, penjualan ritel/grosir harian, void, beban bulanan, dan prive triwulanan).
+  Mensimulasikan siklus bisnis lengkap dari Januari 2026 hingga tanggal hari ini (pengadaan bulanan, penerimaan, retur eksplisit per batch, cicilan/pelunasan utang aktif, penjualan 7 hari terakhir, void bulan berjalan, write-off parsial & penuh, beban bulanan, dan prive triwulanan).
 
 ### 4. Akun Login Default (`DatabaseSeeder`)
 

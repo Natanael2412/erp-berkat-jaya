@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\Account;
 use App\Models\Product;
+use App\Models\ProductBatch;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
@@ -107,13 +108,27 @@ class DemoSeeder extends Seeder
         $sales->checkout([
             ['product_unit_id' => $roll->id, 'qty' => 1],
             ['product_unit_id' => $base($mcb), 'qty' => 2],
-        ], 'qris', 0);
+        ], 'qris', 0, 'QRIS-DEMO-001');
         $sale = $sales->checkout([
             ['product_unit_id' => $base($saklar), 'qty' => 3],
         ], 'cash', 100000);
 
         Auth::login($owner);
         $sales->void($sale, 'Salah input, pelanggan batal.');
+
+        $cutBatch = ProductBatch::where('product_id', $kabel->id)
+            ->where('status', 'active')
+            ->whereColumn('remaining_qty', '<', 'initial_qty')
+            ->where('remaining_qty', '>=', 2)
+            ->orderBy('id')
+            ->firstOrFail();
+
+        $products->writeOffBatch(
+            $cutBatch,
+            2,
+            'Sisa potongan ujung kabel terkelupas saat penyimpanan',
+            now()->toDateString(),
+        );
 
         DB::transaction(fn () => $journal->post(now()->toDateString(), 'Beban Operasional: Listrik & air toko', [
             ['account' => Accounts::BEBAN_OPERASIONAL, 'debit' => 250_000],

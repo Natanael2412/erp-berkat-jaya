@@ -23,7 +23,7 @@
                 </div>
                 <div class="flex-1 min-w-[200px]">
                     <label class="label">Pencarian Jurnal / Keterangan</label>
-                    <input type="text" name="q" value="{{ request('q') }}" placeholder="Contoh: JRN-2026..." class="input">
+                    <input type="text" name="q" value="{{ request('q') }}" placeholder="Contoh: JU-2026..." class="input">
                 </div>
                 <div>
                     <button type="submit" class="btn btn-dark">Tampilkan</button>

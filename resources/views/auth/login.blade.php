@@ -1,7 +1,7 @@
 <x-guest-layout>
     <div class="mb-5">
         <h1 class="text-xl font-extrabold tracking-tight text-brand-ink">Masuk ke Sistem</h1>
-        <p class="mt-1 text-sm text-slate-500">Gunakan akun yang diberikan oleh Owner toko.</p>
+        <p class="mt-1 text-sm text-slate-500">Gunakan akun yang diberikan oleh Pemilik Toko.</p>
     </div>
 
     <!-- Session Status -->
@@ -42,7 +42,7 @@
         </x-primary-button>
 
         <p class="mt-4 text-center text-xs text-slate-500">
-            Lupa kata sandi? Hubungi Owner toko untuk mengatur ulang akun Anda.
+            Lupa kata sandi? Hubungi Pemilik Toko untuk mengatur ulang akun Anda.
         </p>
     </form>
 </x-guest-layout>
