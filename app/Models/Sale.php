@@ -13,6 +13,7 @@ class Sale extends Model
         'sale_date',
         'cashier_id',
         'payment_method',
+        'payment_reference',
         'amount_paid',
         'status',
         'voided_at',

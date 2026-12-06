@@ -76,7 +76,7 @@ class InventoryService
             'remaining_qty' => $qtyBase,
             'unit_cost' => round($unitCost, 4),
             'received_date' => $date instanceof CarbonInterface ? $date->toDateString() : substr((string) $date, 0, 10),
-            'is_active' => true,
+            'status' => 'active',
         ]);
 
         $this->stockIn($product, $qtyBase, $unitCost, $type, $source, $date, $batch->id);
@@ -163,6 +163,11 @@ class InventoryService
         $this->apply($product, $newQty, $newHpp, $type, $source, $date, 0, $qtyBase, $unitCost, $batchId);
 
         return abs($residual) < 0.01 ? 0.0 : $residual;
+    }
+
+    public function writeOffBatch(ProductBatch $batch, int $qty, string $reason, ?string $date = null): StockMovement
+    {
+        return app(ProductService::class)->writeOffBatch($batch, $qty, $reason, $date);
     }
 
     private function assertAvailable(Product $product, float $qtyBase): void

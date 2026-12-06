@@ -7,7 +7,7 @@ use App\Models\Product;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
-use App\Services\CashService;
+use App\Services\JournalService;
 use App\Services\ProductService;
 use App\Services\PurchaseService;
 use App\Services\SalesService;
@@ -15,6 +15,7 @@ use App\Support\Accounts;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Seeder data dummy lengkap 1 tahun penuh (Januari 2026 - 29 Oktober 2026).
@@ -32,13 +33,12 @@ class FullYear2026Seeder extends Seeder
         ProductService $products,
         PurchaseService $purchases,
         SalesService $sales,
-        CashService $cash
+        JournalService $journal
     ): void {
         $owner = User::where('role', 'owner')->firstOrFail();
         $cashier = User::where('role', 'cashier')->firstOrFail();
         $admin = User::where('role', 'admin')->firstOrFail();
 
-        $kas = Account::where('code', Accounts::KAS)->value('id');
         $bank = Account::where('code', Accounts::BANK)->value('id');
 
         // Master Satuan Tambahan jika belum ada
@@ -77,20 +77,14 @@ class FullYear2026Seeder extends Seeder
         Carbon::setTestNow(Carbon::parse('2026-01-02 08:00:00'));
         Auth::login($owner);
 
-        $cash->record([
-            'type' => 'capital',
-            'cash_account_id' => $kas,
-            'amount' => 50_000_000,
-            'description' => 'Setoran modal awal kas fisik toko Berkat Jaya',
-            'transaction_date' => '2026-01-02',
+        $this->postManual($journal, '2026-01-02', 'Setoran modal awal kas fisik toko Berkat Jaya', [
+            ['account' => Accounts::KAS, 'debit' => 50_000_000],
+            ['account' => Accounts::MODAL, 'credit' => 50_000_000],
         ]);
 
-        $cash->record([
-            'type' => 'capital',
-            'cash_account_id' => $bank,
-            'amount' => 350_000_000,
-            'description' => 'Setoran modal awal rekening operasional toko (Bank)',
-            'transaction_date' => '2026-01-02',
+        $this->postManual($journal, '2026-01-02', 'Setoran modal awal rekening operasional toko (Bank)', [
+            ['account' => Accounts::BANK, 'debit' => 350_000_000],
+            ['account' => Accounts::MODAL, 'credit' => 350_000_000],
         ]);
 
         // =========================================================================
@@ -468,47 +462,37 @@ class FullYear2026Seeder extends Seeder
             // 1. Tagihan Listrik PLN, Air & Internet Toko (Tanggal 10)
             $expDate1 = sprintf('2026-%s-10', $monthPad);
             Carbon::setTestNow(Carbon::parse("{$expDate1} 13:00:00"));
-            $cash->record([
-                'type' => 'expense',
-                'cash_account_id' => $bank,
-                'amount' => rand(750000, 950000),
-                'description' => "Beban Listrik PLN, PDAM & Internet Toko ({$meta['name']} 2026)",
-                'transaction_date' => $expDate1,
+            $expAmount1 = rand(750000, 950000);
+            $this->postManual($journal, $expDate1, "Beban Listrik PLN, PDAM & Internet Toko ({$meta['name']} 2026)", [
+                ['account' => Accounts::BEBAN_OPERASIONAL, 'debit' => $expAmount1],
+                ['account' => Accounts::BANK, 'credit' => $expAmount1],
             ]);
 
             // 2. Operasional Harian / Konsumsi & Kebersihan (Tanggal 15)
             $expDate2 = sprintf('2026-%s-15', $monthPad);
             Carbon::setTestNow(Carbon::parse("{$expDate2} 17:00:00"));
-            $cash->record([
-                'type' => 'expense',
-                'cash_account_id' => $kas,
-                'amount' => rand(350000, 500000),
-                'description' => "Biaya operasional toko, ATK struk kasir & kebersihan ({$meta['name']})",
-                'transaction_date' => $expDate2,
+            $expAmount2 = rand(350000, 500000);
+            $this->postManual($journal, $expDate2, "Biaya operasional toko, ATK struk kasir & kebersihan ({$meta['name']})", [
+                ['account' => Accounts::BEBAN_OPERASIONAL, 'debit' => $expAmount2],
+                ['account' => Accounts::KAS, 'credit' => $expAmount2],
             ]);
 
             // 3. Gaji Karyawan Toko & Kasir (Tanggal 28 atau 29)
             $salaryDay = min(28, $meta['days']);
             $salaryDate = sprintf('2026-%s-%s', $monthPad, str_pad($salaryDay, 2, '0', STR_PAD_LEFT));
             Carbon::setTestNow(Carbon::parse("{$salaryDate} 17:30:00"));
-            $cash->record([
-                'type' => 'expense',
-                'cash_account_id' => $bank,
-                'amount' => 5_000_000,
-                'description' => "Gaji staf kasir & admin gudang ({$meta['name']} 2026)",
-                'transaction_date' => $salaryDate,
+            $this->postManual($journal, $salaryDate, "Gaji staf kasir & admin gudang ({$meta['name']} 2026)", [
+                ['account' => Accounts::BEBAN_OPERASIONAL, 'debit' => 5_000_000],
+                ['account' => Accounts::BANK, 'credit' => 5_000_000],
             ]);
 
             // 4. Prive Pemilik (Penarikan Modal Pribadi per Triwulan: Maret, Juni, September)
             if (in_array($month, [3, 6, 9])) {
                 $priveDate = sprintf('2026-%s-28', $monthPad);
                 Carbon::setTestNow(Carbon::parse("{$priveDate} 18:00:00"));
-                $cash->record([
-                    'type' => 'drawing',
-                    'cash_account_id' => $bank,
-                    'amount' => 8_000_000,
-                    'description' => "Penarikan Prive Pemilik Toko Triwulan ({$meta['name']} 2026)",
-                    'transaction_date' => $priveDate,
+                $this->postManual($journal, $priveDate, "Penarikan Prive Pemilik Toko Triwulan ({$meta['name']} 2026)", [
+                    ['account' => Accounts::PRIVE, 'debit' => 8_000_000],
+                    ['account' => Accounts::BANK, 'credit' => 8_000_000],
                 ]);
             }
         }
@@ -539,5 +523,13 @@ class FullYear2026Seeder extends Seeder
         Auth::logout();
 
         $this->command?->info('Seeding 1 tahun penuh (Januari - 29 Oktober 2026) BERHASIL!');
+    }
+
+    /**
+     * @param  array<int, array{account: string, debit?: float|int, credit?: float|int, memo?: string|null}>  $lines
+     */
+    private function postManual(JournalService $journal, string $date, string $description, array $lines): void
+    {
+        DB::transaction(fn () => $journal->post($date, $description, $lines, null, null, 'manual'));
     }
 }

@@ -31,6 +31,7 @@ class JournalService
         array $lines,
         ?Model $source = null,
         ?Journal $reversalOf = null,
+        ?string $sourceType = null,
     ): Journal {
         if (DB::transactionLevel() === 0) {
             throw new \LogicException('Jurnal harus diposting di dalam transaksi database.');
@@ -77,7 +78,7 @@ class JournalService
             'journal_number' => DocumentNumber::next('JU', $date),
             'journal_date' => $date,
             'description' => $description,
-            'source_type' => $source?->getMorphClass(),
+            'source_type' => $source?->getMorphClass() ?? $sourceType,
             'source_id' => $source?->getKey(),
             'reversal_of_id' => $reversalOf?->id,
             'created_by' => auth()->id(),
@@ -102,7 +103,16 @@ class JournalService
             'memo' => 'Pembalik: ' . ($l->memo ?? $original->description),
         ])->all();
 
-        return $this->post($date, $description, $lines, $source ?? $original->source, $original);
+        $resolvedSource = $source ?? $original->source;
+
+        return $this->post(
+            $date,
+            $description,
+            $lines,
+            $resolvedSource,
+            $original,
+            $resolvedSource === null ? $original->source_type : null,
+        );
     }
 
     private function accountId(string $code): int

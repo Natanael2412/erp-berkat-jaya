@@ -34,6 +34,10 @@ class Journal extends Model
 
     public function source()
     {
+        if ($this->exists && ($this->source_id === null || ! class_exists(self::getActualClassNameForMorph((string) $this->source_type)))) {
+            return $this->morphEagerTo('source', 'source_type', 'source_id', null);
+        }
+
         return $this->morphTo();
     }
 

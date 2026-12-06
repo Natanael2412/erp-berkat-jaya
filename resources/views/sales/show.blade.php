@@ -30,13 +30,19 @@
                         <div class="font-medium mt-1">{{ $sale->sale_date->format('d/m/Y H:i:s') }}</div>
                     </div>
                     <div>
-                        <div class="text-xs text-slate-500 uppercase tracking-wide font-bold">Point of Sales (POS)</div>
+                        <div class="text-xs text-slate-500 uppercase tracking-wide font-bold">Kasir</div>
                         <div class="font-medium mt-1">{{ $sale->cashier->name }}</div>
                     </div>
                     <div>
                         <div class="text-xs text-slate-500 uppercase tracking-wide font-bold">Metode Pembayaran</div>
                         <div class="font-medium mt-1">{{ $sale->paymentLabel() }}</div>
                     </div>
+                    @if($sale->payment_reference)
+                    <div>
+                        <div class="text-xs text-slate-500 uppercase tracking-wide font-bold">No. Referensi Pembayaran</div>
+                        <div class="font-mono font-medium mt-1">{{ $sale->payment_reference }}</div>
+                    </div>
+                    @endif
                     @if($sale->isVoid())
                     <div class="bg-red-50 p-3 rounded border border-red-200 mt-4">
                         <div class="text-xs text-red-600 uppercase tracking-wide font-bold mb-1">Dibatalkan Oleh</div>
@@ -89,7 +95,7 @@
                         @csrf
                         <div class="mb-3">
                             <label class="label">Alasan Void</label>
-                            <input type="text" name="void_reason" required class="input" placeholder="Contoh: Salah input Point of Sales (POS)">
+                            <input type="text" name="void_reason" required class="input" placeholder="Contoh: Salah input kasir">
                         </div>
                         <button type="submit" class="btn btn-danger w-full">Void Transaksi</button>
                     </form>

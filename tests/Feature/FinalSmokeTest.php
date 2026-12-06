@@ -1,0 +1,238 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Account;
+use App\Models\Product;
+use App\Models\ProductBatch;
+use App\Models\PurchaseOrder;
+use App\Models\Sale;
+use App\Models\StockMovement;
+use App\Models\Supplier;
+use App\Models\SupplierPayment;
+use App\Models\Unit;
+use App\Models\User;
+use App\Services\ProductService;
+use App\Services\PurchaseService;
+use App\Support\Accounts;
+use Database\Seeders\DemoSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class FinalSmokeTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected bool $seed = true;
+
+    public function test_pos_checkout_with_payment_reference_renders_in_receipt_invoice_and_detail(): void
+    {
+        $this->seed(DemoSeeder::class);
+
+        $cashier = User::where('role', 'cashier')->firstOrFail();
+        $owner = User::where('role', 'owner')->firstOrFail();
+        $product = Product::where('sku', 'LMP-LED-12W')->firstOrFail();
+        $baseUnit = $product->units()->where('unit_id', $product->base_unit_id)->firstOrFail();
+
+        $this->actingAs($cashier);
+        $this->postJson(route('pos.checkout'), [
+            'payment_method' => 'transfer',
+            'payment_reference' => 'TRF-20261206-01',
+            'amount_paid' => 0,
+            'cart' => [
+                ['product_unit_id' => $baseUnit->id, 'qty' => 2],
+            ],
+        ])->assertOk();
+
+        $sale = Sale::latest('id')->firstOrFail();
+        $this->assertEquals('TRF-20261206-01', $sale->payment_reference);
+
+        $this->get(route('pos.receipt', $sale))
+            ->assertOk()
+            ->assertSee('TRF-20261206-01')
+            ->assertSee('Kasir')
+            ->assertSee(config('store.name'))
+            ->assertSee(config('store.phone'))
+            ->assertDontSee('Jl. Raya Elektronik No. 123')
+            ->assertDontSee('(021) 555-0198');
+
+        $this->actingAs($owner);
+        $this->get(route('sales.invoice', $sale))
+            ->assertOk()
+            ->assertSee('TRF-20261206-01')
+            ->assertSee(config('store.name'))
+            ->assertSee(config('store.phone'))
+            ->assertDontSee('Jl. Raya Elektronik No. 123')
+            ->assertDontSee('(021) 555-0198');
+
+        $this->get(route('sales.show', $sale))
+            ->assertOk()
+            ->assertSee('TRF-20261206-01')
+            ->assertSee('Kasir');
+    }
+
+    public function test_supplier_payment_proof_upload_renders_link_and_cleans_up_on_validation_failure(): void
+    {
+        $this->seed(DemoSeeder::class);
+        $owner = User::where('role', 'owner')->firstOrFail();
+        $this->actingAs($owner);
+
+        Storage::fake('public');
+
+        $po = PurchaseOrder::with(PurchaseOrder::SUMMARY_RELATIONS)
+            ->get()
+            ->first(fn (PurchaseOrder $order) => $order->outstandingAmount() > 0);
+        $this->assertNotNull($po);
+
+        $bank = Account::where('code', Accounts::BANK)->firstOrFail();
+
+        // 1. Gagal validasi (nominal melebihi sisa utang): file bukti tidak boleh tertinggal
+        $this->post(route('purchase-orders.pay', $po), [
+            'payment_date' => today()->toDateString(),
+            'amount' => $po->outstandingAmount() + 500000,
+            'account_id' => $bank->id,
+            'proof' => UploadedFile::fake()->image('gagal-tf.jpg'),
+            'notes' => 'Harus ditolak',
+        ])->assertSessionHasErrors('amount');
+
+        $this->assertCount(0, Storage::disk('public')->allFiles('payment-proofs'));
+
+        // 2. Pembayaran valid dengan bukti gambar
+        $this->post(route('purchase-orders.pay', $po), [
+            'payment_date' => today()->toDateString(),
+            'amount' => min(100000, $po->outstandingAmount()),
+            'account_id' => $bank->id,
+            'proof' => UploadedFile::fake()->image('bukti-tf.jpg'),
+            'notes' => 'Transfer cicilan valid',
+        ])->assertRedirect();
+
+        $payment = SupplierPayment::latest('id')->firstOrFail();
+        $this->assertNotNull($payment->proof_path);
+        Storage::disk('public')->assertExists($payment->proof_path);
+
+        $this->get(route('purchase-orders.show', $po))
+            ->assertOk()
+            ->assertSee('Lihat Bukti')
+            ->assertSee($payment->proof_path);
+    }
+
+    public function test_roll_return_form_write_off_endpoint_and_stock_card_date_filter(): void
+    {
+        $owner = User::where('role', 'owner')->firstOrFail();
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $u = Unit::pluck('id', 'code');
+
+        $this->actingAs($owner);
+        $product = app(ProductService::class)->create([
+            'sku' => 'KBL-SMOKE-01',
+            'name' => 'Kabel Smoke Test',
+            'base_unit_id' => $u['M'],
+            'base_selling_price' => 8000,
+            'units' => [['unit_id' => $u['ROLL'], 'conversion_factor' => 50, 'selling_price' => 360000]],
+        ]);
+        $rollUnit = $product->units()->where('unit_id', $u['ROLL'])->firstOrFail();
+
+        $purchases = app(PurchaseService::class);
+        $orderDate = today()->subDays(6)->toDateString();
+        $receiveDate = today()->subDays(5)->toDateString();
+
+        $po = $purchases->createOrder([
+            'supplier_id' => Supplier::firstOrFail()->id,
+            'order_date' => $orderDate,
+            'items' => [['product_unit_id' => $rollUnit->id, 'qty_ordered' => 2, 'unit_price' => 250000]],
+        ]);
+        $poItem = $po->items()->firstOrFail();
+        $gr = $purchases->receive($po, $receiveDate, [
+            $poItem->id => ['qty_received' => 2, 'qty_rejected' => 0],
+        ]);
+
+        $batches = ProductBatch::where('product_id', $product->id)->orderBy('id')->get();
+        $this->assertCount(2, $batches);
+
+        $this->actingAs($admin);
+
+        // 1. Halaman retur pembelian menampilkan batch_sku dan gr_number PO tersebut
+        $returnForm = $this->get(route('purchase-orders.return.form', $po))->assertOk();
+        $returnForm->assertSee($gr->gr_number);
+        foreach ($batches as $batch) {
+            $returnForm->assertSee($batch->batch_sku);
+        }
+
+        // 2. Endpoint POST write-off batch berjalan & status menjadi written_off
+        $targetBatch = $batches->first();
+        $this->post(route('products.batches.write-off', [$product, $targetBatch]), [
+            'qty' => 50,
+            'write_off_date' => today()->toDateString(),
+            'reason' => 'Isolasi kabel rusak parah',
+        ])->assertRedirect(route('products.show', $product));
+
+        $this->assertEquals('written_off', $targetBatch->fresh()->status);
+        $this->assertTrue(
+            StockMovement::where('product_id', $product->id)->where('type', 'write_off')->exists()
+        );
+
+        // 3. Tanpa filter: muncul mutasi Pembelian (5 hari lalu) dan Write-off Batch (hari ini)
+        $this->get(route('products.show', $product))
+            ->assertOk()
+            ->assertSee('Write-off')
+            ->assertSee('Isolasi kabel rusak parah')
+            ->assertSee('Write-off Batch')
+            ->assertSee('Pembelian');
+
+        // 4. Filter tanggal hari ini saja: hanya Write-off Batch, tidak ada mutasi Pembelian 5 hari lalu
+        $this->get(route('products.show', [
+            'product' => $product,
+            'from' => today()->toDateString(),
+            'to' => today()->toDateString(),
+        ]))
+            ->assertOk()
+            ->assertSee('Write-off Batch')
+            ->assertDontSee('<span class="badge badge-green">Pembelian</span>', false)
+            ->assertViewHas('movements', fn ($m) => $m->total() === 1 && $m->first()->type === 'write_off');
+    }
+
+    public function test_coa_manual_journal_access_and_all_six_csv_exports_have_bom_and_rows(): void
+    {
+        $this->seed(DemoSeeder::class);
+
+        $owner = User::where('role', 'owner')->firstOrFail();
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $cashier = User::where('role', 'cashier')->firstOrFail();
+
+        foreach ([$admin, $cashier] as $restricted) {
+            $this->actingAs($restricted);
+            $this->get(route('accounts.index'))->assertRedirect($restricted->homeRoute());
+            $this->get(route('journals.create'))->assertRedirect($restricted->homeRoute());
+        }
+
+        $this->actingAs($owner);
+        $this->get(route('accounts.index'))->assertOk();
+        $this->get(route('journals.create'))->assertOk();
+
+        $csvUrls = [
+            route('reports.journals', ['export' => 'csv']),
+            route('reports.ledger', ['export' => 'csv']),
+            route('reports.trial-balance', ['export' => 'csv']),
+            route('reports.income-statement', ['export' => 'csv']),
+            route('reports.balance-sheet', ['export' => 'csv']),
+            route('reports.payables', ['export' => 'csv']),
+        ];
+
+        foreach ($csvUrls as $url) {
+            $response = $this->get($url);
+            $response->assertOk();
+            $this->assertStringContainsString('text/csv', (string) $response->headers->get('Content-Type'));
+
+            $content = $response->streamedContent();
+            $this->assertTrue(str_starts_with($content, "\xEF\xBB\xBF"), "CSV {$url} harus diawali UTF-8 BOM.");
+
+            $lines = array_values(array_filter(
+                preg_split('/\r\n|\r|\n/', trim($content)),
+                fn ($line) => $line !== '',
+            ));
+            $this->assertGreaterThan(1, count($lines), "CSV {$url} harus berisi header dan minimal 1 baris data.");
+        }
+    }
+}

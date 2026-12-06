@@ -55,6 +55,7 @@ class DatabaseSeeder extends Seeder
                 'type' => $type,
                 'normal_balance' => $normal,
                 'is_cash' => $isCash,
+                'is_active' => true,
             ]);
         }
 

@@ -111,7 +111,7 @@
 
         <div class="card">
             <div class="card-header">
-                <h3 class="card-title flex items-center gap-2"><span class="h-2.5 w-2.5 rounded-full bg-orange-500"></span> PO Menunggu Barang</h3>
+                <h3 class="card-title flex items-center gap-2"><span class="h-2.5 w-2.5 rounded-full bg-orange-500"></span> PO Aktif (Ordered / Sebagian)</h3>
                 <a href="{{ route('purchase-orders.index') }}" class="text-xs font-semibold text-teal-600 hover:underline">Lihat semua</a>
             </div>
             <div class="table-wrap">

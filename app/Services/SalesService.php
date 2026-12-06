@@ -27,9 +27,9 @@ class SalesService
     /**
      * @param  array<int, array{product_unit_id: int, qty: int|float, product_batch_id?: int|null}>  $cart
      */
-    public function checkout(array $cart, string $paymentMethod, float $amountPaid): Sale
+    public function checkout(array $cart, string $paymentMethod, float $amountPaid, ?string $paymentReference = null): Sale
     {
-        return DB::transaction(function () use ($cart, $paymentMethod, $amountPaid) {
+        return DB::transaction(function () use ($cart, $paymentMethod, $amountPaid, $paymentReference) {
             // Harga diambil dari database, BUKAN dari browser.
             $units = ProductUnit::with('product.baseUnit', 'unit')
                 ->whereIn('id', array_column($cart, 'product_unit_id'))
@@ -78,7 +78,7 @@ class SalesService
 
             // Lock dan alokasikan stok rol fisik (ProductBatch) untuk produk kabel/rol.
             $batchesByProduct = ProductBatch::whereIn('product_id', $products->keys())
-                ->where('is_active', true)
+                ->where('status', 'active')
                 ->where('remaining_qty', '>', 0)
                 ->orderBy('id')
                 ->lockForUpdate()
@@ -153,11 +153,13 @@ class SalesService
             }
 
             $now = now();
+            $cleanReference = ($paymentReference !== null && trim($paymentReference) !== '') ? trim($paymentReference) : null;
             $sale = Sale::create([
                 'invoice_number' => DocumentNumber::next('INV', $now),
                 'sale_date' => $now,
                 'cashier_id' => auth()->id(),
                 'payment_method' => $paymentMethod,
+                'payment_reference' => $cleanReference,
                 'amount_paid' => round($amountPaid, 2),
                 'status' => 'completed',
             ]);
@@ -171,6 +173,9 @@ class SalesService
                 $baseQty = round($l['qty'] * (float) $unit->conversion_factor, 4);
 
                 if ($batch) {
+                    if ($batch->remaining_qty <= 0) {
+                        $batch->status = 'exhausted';
+                    }
                     $batch->save();
                 }
 
@@ -219,7 +224,11 @@ class SalesService
                 if ($item->product_batch_id) {
                     $batch = ProductBatch::whereKey($item->product_batch_id)->lockForUpdate()->first();
                     if ($batch) {
-                        $batch->increment('remaining_qty', $baseQty);
+                        $batch->remaining_qty += $baseQty;
+                        if ($batch->status === 'exhausted' && $batch->remaining_qty > 0) {
+                            $batch->status = 'active';
+                        }
+                        $batch->save();
                     }
                 }
 

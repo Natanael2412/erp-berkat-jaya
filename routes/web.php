@@ -1,8 +1,9 @@
 <?php
 
-use App\Http\Controllers\CashTransactionController;
+use App\Http\Controllers\AccountController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\LandingController;
+use App\Http\Controllers\ManualJournalController;
 use App\Http\Controllers\PosController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProfileController;
@@ -20,6 +21,32 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
 
+    // ===== Owner saja: keuangan, akuntansi, & pembuatan/penutupan PO =====
+    // Didaftarkan lebih dulu agar `purchase-orders/create` tidak tertangkap oleh `{purchase_order}`.
+    Route::middleware('role:owner')->group(function () {
+        Route::get('purchase-orders/create', [PurchaseOrderController::class, 'create'])->name('purchase-orders.create');
+        Route::post('purchase-orders', [PurchaseOrderController::class, 'store'])->name('purchase-orders.store');
+        Route::post('purchase-orders/{purchase_order}/complete', [PurchaseOrderController::class, 'markAsComplete'])->name('purchase-orders.complete');
+        Route::post('purchase-orders/{purchase_order}/cancel', [PurchaseOrderController::class, 'cancel'])->name('purchase-orders.cancel');
+        Route::post('purchase-orders/{purchase_order}/pay', [PurchaseOrderController::class, 'markAsPaid'])->name('purchase-orders.pay');
+        Route::post('sales/{sale}/void', [SaleController::class, 'void'])->name('sales.void');
+
+        Route::get('accounts', [AccountController::class, 'index'])->name('accounts.index');
+        Route::post('accounts', [AccountController::class, 'store'])->name('accounts.store');
+        Route::put('accounts/{account}', [AccountController::class, 'update'])->name('accounts.update');
+
+        Route::get('journals', [ReportController::class, 'journals'])->name('reports.journals');
+        Route::get('journals/create', [ManualJournalController::class, 'create'])->name('journals.create');
+        Route::post('journals', [ManualJournalController::class, 'store'])->name('journals.store');
+        Route::get('ledger', [ReportController::class, 'ledger'])->name('reports.ledger');
+        Route::get('trial-balance', [ReportController::class, 'trialBalance'])->name('reports.trial-balance');
+        Route::get('income-statement', [ReportController::class, 'incomeStatement'])->name('reports.income-statement');
+        Route::get('balance-sheet', [ReportController::class, 'balanceSheet'])->name('reports.balance-sheet');
+        Route::get('payables', [ReportController::class, 'payables'])->name('reports.payables');
+
+        Route::resource('users', UserController::class)->except(['show', 'destroy']);
+    });
+
     // ===== Owner & Admin Gudang: operasional =====
     Route::middleware('role:owner,admin')->group(function () {
         Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
@@ -27,35 +54,17 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::resource('units', UnitController::class)->only(['index', 'store', 'update']);
         Route::resource('suppliers', SupplierController::class)->except(['show', 'destroy']);
         Route::resource('products', ProductController::class)->except(['destroy']);
+        Route::post('products/{product}/batches/{batch}/write-off', [ProductController::class, 'writeOffBatch'])->name('products.batches.write-off');
 
-        Route::resource('purchase-orders', PurchaseOrderController::class)->only(['index', 'create', 'store', 'show']);
+        Route::resource('purchase-orders', PurchaseOrderController::class)->only(['index', 'show']);
         Route::get('purchase-orders/{purchase_order}/receive', [PurchaseOrderController::class, 'receiveForm'])->name('purchase-orders.receive.form');
         Route::post('purchase-orders/{purchase_order}/receive', [PurchaseOrderController::class, 'receive'])->name('purchase-orders.receive');
         Route::get('purchase-orders/{purchase_order}/return', [PurchaseOrderController::class, 'returnForm'])->name('purchase-orders.return.form');
         Route::post('purchase-orders/{purchase_order}/return', [PurchaseOrderController::class, 'returnGoods'])->name('purchase-orders.return');
-        Route::post('purchase-orders/{purchase_order}/complete', [PurchaseOrderController::class, 'markAsComplete'])->name('purchase-orders.complete');
-        Route::post('purchase-orders/{purchase_order}/cancel', [PurchaseOrderController::class, 'cancel'])->name('purchase-orders.cancel');
 
         Route::get('sales', [SaleController::class, 'index'])->name('sales.index');
         Route::get('sales/{sale}', [SaleController::class, 'show'])->name('sales.show');
         Route::get('sales/{sale}/invoice', [SaleController::class, 'invoice'])->name('sales.invoice');
-    });
-
-    // ===== Owner saja: keuangan & akuntansi =====
-    Route::middleware('role:owner')->group(function () {
-        Route::post('purchase-orders/{purchase_order}/pay', [PurchaseOrderController::class, 'markAsPaid'])->name('purchase-orders.pay');
-        Route::post('sales/{sale}/void', [SaleController::class, 'void'])->name('sales.void');
-
-        Route::get('cash', [CashTransactionController::class, 'index'])->name('cash.index');
-        Route::post('cash', [CashTransactionController::class, 'store'])->name('cash.store');
-
-        Route::get('journals', [ReportController::class, 'journals'])->name('reports.journals');
-        Route::get('ledger', [ReportController::class, 'ledger'])->name('reports.ledger');
-        Route::get('trial-balance', [ReportController::class, 'trialBalance'])->name('reports.trial-balance');
-        Route::get('income-statement', [ReportController::class, 'incomeStatement'])->name('reports.income-statement');
-        Route::get('balance-sheet', [ReportController::class, 'balanceSheet'])->name('reports.balance-sheet');
-
-        Route::resource('users', UserController::class)->except(['show', 'destroy']);
     });
 
     // ===== Kasir & Owner: POS =====

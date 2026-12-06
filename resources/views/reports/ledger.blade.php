@@ -4,8 +4,13 @@
         <p class="page-subtitle">Mutasi terperinci untuk akun tertentu.</p>
     </x-slot>
 
+    <x-slot name="actions">
+        <a href="{{ request()->fullUrlWithQuery(['export' => 'csv']) }}" class="btn btn-secondary btn-sm no-print">Export CSV</a>
+        <button type="button" onclick="window.print()" class="btn btn-dark btn-sm no-print">Cetak</button>
+    </x-slot>
+
     <div class="card mb-6">
-        <div class="card-header bg-slate-50">
+        <div class="card-header bg-slate-50 no-print">
             <form method="GET" action="{{ route('reports.ledger') }}" class="flex flex-wrap gap-3 items-end w-full">
                 <div>
                     <label class="label">Mulai Tanggal</label>

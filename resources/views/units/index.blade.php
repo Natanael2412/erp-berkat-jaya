@@ -12,6 +12,7 @@
                 id: '', 
                 code: '', 
                 name: '',
+                allows_decimal: false,
                 initEdit(unit) {
                     this.isEdit = true;
                     this.id = unit.id;

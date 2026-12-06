@@ -45,9 +45,6 @@
                 <x-side-link :href="route('sales.index')" :active="$is('sales.*')" icon="receipt">Riwayat Penjualan</x-side-link>
                 <x-side-link :href="route('purchase-orders.index')" :active="$is('purchase-orders.*')" icon="truck">Pembelian (PO)</x-side-link>
             @endif
-            @if ($user->isOwner())
-                <x-side-link :href="route('cash.index')" :active="$is('cash.*')" icon="wallet">Kas, Modal & Beban</x-side-link>
-            @endif
 
             @if ($user->hasRole('owner', 'admin'))
                 <div class="side-group">Modul Persediaan</div>
@@ -58,11 +55,13 @@
 
             @if ($user->isOwner())
                 <div class="side-group">Akuntansi</div>
-                <x-side-link :href="route('reports.journals')" :active="$is('reports.journals')" icon="book">Jurnal Umum</x-side-link>
+                <x-side-link :href="route('accounts.index')" :active="$is('accounts.*')" icon="coa">Bagan Akun (COA)</x-side-link>
+                <x-side-link :href="route('reports.journals')" :active="$is('reports.journals', 'journals.*')" icon="book">Jurnal Umum</x-side-link>
                 <x-side-link :href="route('reports.ledger')" :active="$is('reports.ledger')" icon="ledger">Buku Besar</x-side-link>
                 <x-side-link :href="route('reports.trial-balance')" :active="$is('reports.trial-balance')" icon="scale">Neraca Saldo</x-side-link>
                 <x-side-link :href="route('reports.income-statement')" :active="$is('reports.income-statement')" icon="chart">Laba Rugi</x-side-link>
                 <x-side-link :href="route('reports.balance-sheet')" :active="$is('reports.balance-sheet')" icon="bank">Posisi Keuangan</x-side-link>
+                <x-side-link :href="route('reports.payables')" :active="$is('reports.payables')" icon="payables">Buku Utang Supplier</x-side-link>
 
                 <div class="side-group">Pengaturan</div>
                 <x-side-link :href="route('users.index')" :active="$is('users.*')" icon="users">Pengguna</x-side-link>

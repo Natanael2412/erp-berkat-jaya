@@ -4,8 +4,13 @@
         <p class="page-subtitle">Kinerja pendapatan dan beban pada periode tertentu.</p>
     </x-slot>
 
+    <x-slot name="actions">
+        <a href="{{ request()->fullUrlWithQuery(['export' => 'csv']) }}" class="btn btn-secondary btn-sm no-print">Export CSV</a>
+        <button type="button" onclick="window.print()" class="btn btn-dark btn-sm no-print">Cetak</button>
+    </x-slot>
+
     <div class="card max-w-4xl mx-auto mb-6">
-        <div class="card-header bg-slate-50 border-b border-slate-200">
+        <div class="card-header bg-slate-50 border-b border-slate-200 no-print">
             <form method="GET" action="{{ route('reports.income-statement') }}" class="flex flex-wrap gap-3 items-end">
                 <div>
                     <label class="label">Mulai Tanggal</label>

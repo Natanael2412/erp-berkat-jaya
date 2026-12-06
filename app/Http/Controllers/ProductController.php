@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
+use App\Models\ProductBatch;
 use App\Models\Unit;
 use App\Services\ProductService;
 use Illuminate\Http\Request;
@@ -40,12 +41,42 @@ class ProductController extends Controller
         return redirect()->route('products.show', $product)->with('success', 'Produk ditambahkan.');
     }
 
-    public function show(Product $product)
+    public function show(Request $request, Product $product)
     {
-        $product->load(['baseUnit', 'units.unit', 'batches.goodsReceipt.purchaseOrder']);
-        $movements = $product->stockMovements()->with(['source', 'batch'])->latest('id')->paginate(25);
+        $product->load(['baseUnit', 'units.unit', 'batches.goodsReceipt.purchaseOrder', 'batches.writtenOffBy']);
+        $from = $request->date('from')?->toDateString();
+        $to = $request->date('to')?->toDateString();
 
-        return view('products.show', compact('product', 'movements'));
+        $movements = $product->stockMovements()
+            ->with(['source', 'batch'])
+            ->when($from, fn ($q) => $q->whereDate('movement_date', '>=', $from))
+            ->when($to, fn ($q) => $q->whereDate('movement_date', '<=', $to))
+            ->latest('id')
+            ->paginate(25)
+            ->withQueryString();
+
+        return view('products.show', compact('product', 'movements', 'from', 'to'));
+    }
+
+    public function writeOffBatch(Request $request, Product $product, ProductBatch $batch)
+    {
+        abort_if($batch->product_id !== $product->id, 404);
+
+        $data = $request->validate([
+            'qty' => ['required', 'integer', 'gt:0'],
+            'reason' => ['required', 'string', 'max:255'],
+            'write_off_date' => ['nullable', 'date', 'before_or_equal:today'],
+        ]);
+
+        $this->service->writeOffBatch(
+            $batch,
+            (int) $data['qty'],
+            $data['reason'],
+            $data['write_off_date'] ?? null,
+        );
+
+        return redirect()->route('products.show', $product)
+            ->with('success', "Write-off batch {$batch->batch_sku} sebanyak {$data['qty']} {$product->baseUnit?->name} berhasil dicatat.");
     }
 
     public function edit(Product $product)

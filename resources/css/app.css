@@ -77,3 +77,30 @@
     }
     .side-link.active { @apply bg-teal-600/15 text-teal-300 shadow-[inset_3px_0_0_0] shadow-teal-400; }
 }
+
+@media print {
+    aside,
+    header,
+    footer,
+    .no-print {
+        display: none !important;
+    }
+
+    body {
+        background: #ffffff !important;
+        color: #000000 !important;
+    }
+
+    .lg\:pl-64 {
+        padding-left: 0 !important;
+    }
+
+    main {
+        padding: 0 !important;
+    }
+
+    .card {
+        border-color: #cbd5e1 !important;
+        box-shadow: none !important;
+    }
+}

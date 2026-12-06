@@ -5,10 +5,12 @@
                 <h2 class="page-title">Purchase Orders (PO)</h2>
                 <p class="page-subtitle">Kelola pesanan pembelian barang ke pemasok (supplier).</p>
             </div>
-            <a href="{{ route('purchase-orders.create') }}" class="btn btn-primary">
-                <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
-                Buat PO Baru
-            </a>
+            @if(auth()->user()->isOwner())
+                <a href="{{ route('purchase-orders.create') }}" class="btn btn-primary">
+                    <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+                    Buat PO Baru
+                </a>
+            @endif
         </div>
     </x-slot>
 

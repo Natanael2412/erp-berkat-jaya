@@ -37,6 +37,7 @@ class StockMovement extends Model
         'purchase_return' => 'Retur Pembelian',
         'sale' => 'Penjualan',
         'sale_void' => 'Batal Penjualan',
+        'write_off' => 'Write-off Batch',
     ];
 
     public function product()

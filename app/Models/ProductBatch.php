@@ -11,6 +11,12 @@ use Illuminate\Database\Eloquent\Model;
  */
 class ProductBatch extends Model
 {
+    public const STATUSES = [
+        'active' => 'Aktif',
+        'exhausted' => 'Habis',
+        'written_off' => 'Write-off',
+    ];
+
     protected $fillable = [
         'product_id',
         'goods_receipt_id',
@@ -20,7 +26,10 @@ class ProductBatch extends Model
         'remaining_qty',
         'unit_cost',
         'received_date',
-        'is_active',
+        'status',
+        'written_off_at',
+        'written_off_by',
+        'write_off_reason',
     ];
 
     protected $casts = [
@@ -28,7 +37,7 @@ class ProductBatch extends Model
         'remaining_qty' => 'integer',
         'unit_cost' => 'decimal:4',
         'received_date' => \App\Casts\DateOnly::class,
-        'is_active' => 'boolean',
+        'written_off_at' => 'datetime',
     ];
 
     public function product()
@@ -44,6 +53,11 @@ class ProductBatch extends Model
     public function purchaseOrderItem()
     {
         return $this->belongsTo(PurchaseOrderItem::class);
+    }
+
+    public function writtenOffBy()
+    {
+        return $this->belongsTo(User::class, 'written_off_by');
     }
 
     public function saleItems()

@@ -2,12 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Models\Account;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
+use App\Models\SupplierPayment;
 use App\Models\Unit;
 use App\Models\User;
+use App\Support\Accounts;
 use Database\Seeders\DemoSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class PagesAndSecurityTest extends TestCase
@@ -169,5 +174,40 @@ class PagesAndSecurityTest extends TestCase
             ],
         ]);
         $resCrossRoll->assertStatus(422);
+    }
+
+    public function test_only_owner_can_create_purchase_order_and_upload_payment_proof(): void
+    {
+        $this->seed(DemoSeeder::class);
+
+        $admin = User::where('role', 'admin')->first();
+        $this->actingAs($admin);
+        $this->get(route('purchase-orders.create'))->assertRedirect(route('dashboard'));
+        $this->post(route('purchase-orders.store'), [])->assertRedirect(route('dashboard'));
+
+        $owner = User::where('role', 'owner')->first();
+        $this->actingAs($owner);
+        $this->get(route('purchase-orders.create'))->assertOk();
+
+        $po = PurchaseOrder::with(PurchaseOrder::SUMMARY_RELATIONS)
+            ->get()
+            ->first(fn (PurchaseOrder $order) => $order->outstandingAmount() > 0);
+        $this->assertNotNull($po);
+
+        Storage::fake('public');
+        $bank = Account::where('code', Accounts::BANK)->first();
+        $proof = UploadedFile::fake()->create('bukti-transfer.pdf', 120, 'application/pdf');
+
+        $this->post(route('purchase-orders.pay', $po), [
+            'payment_date' => today()->toDateString(),
+            'amount' => min(100000, $po->outstandingAmount()),
+            'account_id' => $bank->id,
+            'proof' => $proof,
+            'notes' => 'Pembayaran dengan bukti transfer',
+        ])->assertRedirect();
+
+        $latestPayment = SupplierPayment::latest('id')->first();
+        $this->assertNotNull($latestPayment->proof_path);
+        Storage::disk('public')->assertExists($latestPayment->proof_path);
     }
 }

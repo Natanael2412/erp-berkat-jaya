@@ -51,13 +51,13 @@
         @if ($canReturn)
             <a href="{{ route('purchase-orders.return.form', $po) }}" class="btn btn-warning" id="btn-return">Retur ke Supplier</a>
         @endif
-        @if ($po->status === 'partial')
+        @if ($isOwner && $po->status === 'partial')
             <form method="POST" action="{{ route('purchase-orders.complete', $po) }}" onsubmit="return confirm('Tutup PO? Sisa barang yang belum datang tidak akan diterima lagi.');">
                 @csrf
                 <button type="submit" class="btn btn-secondary">Tutup PO (sisa tidak datang)</button>
             </form>
         @endif
-        @if ($po->canCancel())
+        @if ($isOwner && $po->canCancel())
             <form method="POST" action="{{ route('purchase-orders.cancel', $po) }}" onsubmit="return confirm('Batalkan PO ini?');">
                 @csrf
                 <button type="submit" class="btn btn-danger">Batalkan PO</button>
@@ -185,7 +185,7 @@
                 <div class="card">
                     <div class="card-header"><h3 class="card-title">Bayar Utang Supplier</h3></div>
                     <div class="card-body">
-                        <form method="POST" action="{{ route('purchase-orders.pay', $po) }}" class="space-y-4">
+                        <form method="POST" action="{{ route('purchase-orders.pay', $po) }}" enctype="multipart/form-data" class="space-y-4">
                             @csrf
                             <div>
                                 <label class="label" for="payment_date">Tanggal</label>
@@ -203,6 +203,11 @@
                                         <option value="{{ $acc->id }}" @selected(old('account_id') == $acc->id)>{{ $acc->code }} — {{ $acc->name }}</option>
                                     @endforeach
                                 </select>
+                            </div>
+                            <div>
+                                <label class="label" for="proof">Bukti Pembayaran (Opsional)</label>
+                                <input id="proof" type="file" name="proof" accept=".jpg,.jpeg,.png,.pdf" class="input text-xs file:mr-3 file:rounded file:border-0 file:bg-slate-100 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-200">
+                                <p class="hint">Format: JPG, PNG, atau PDF (maks. 2 MB).</p>
                             </div>
                             <div>
                                 <label class="label" for="pay_notes">Catatan</label>
@@ -223,6 +228,11 @@
                                 <div class="font-mono text-xs font-bold text-teal-700">{{ $pay->payment_number }}</div>
                                 <div class="text-xs text-slate-500">{{ $pay->payment_date->format('d/m/Y') }} · {{ $pay->account->name ?? '-' }}</div>
                                 @if ($pay->notes) <div class="text-xs italic text-slate-500">“{{ $pay->notes }}”</div> @endif
+                                @if ($pay->proof_path)
+                                    <a href="{{ \Illuminate\Support\Facades\Storage::disk('public')->url($pay->proof_path) }}" target="_blank" class="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-teal-600 hover:underline">
+                                        Lihat Bukti
+                                    </a>
+                                @endif
                             </div>
                             <div class="num font-bold text-emerald-700">{{ rp($pay->amount) }}</div>
                         </div>

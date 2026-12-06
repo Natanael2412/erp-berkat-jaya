@@ -15,7 +15,7 @@ class PurchaseOrder extends Model
     protected $casts = ['order_date' => \App\Casts\DateOnly::class];
 
     public const STATUSES = [
-        'open' => 'Menunggu Barang',
+        'open' => 'Ordered',
         'partial' => 'Diterima Sebagian',
         'completed' => 'Selesai',
         'cancelled' => 'Dibatalkan',

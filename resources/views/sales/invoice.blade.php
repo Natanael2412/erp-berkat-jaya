@@ -49,17 +49,18 @@
                 </div>
                 <div class="mt-2">
                     <p class="font-bold text-gunmetal">Metode Pembayaran:</p>
-                    <p class="uppercase">{{ $sale->payment_method }}</p>
+                    <p class="uppercase">{{ $sale->paymentLabel() }}</p>
+                    @if($sale->payment_reference)
+                        <p class="text-xs text-slate-600 mt-0.5">Ref: <span class="font-mono font-semibold">{{ $sale->payment_reference }}</span></p>
+                    @endif
                 </div>
             </div>
             <div class="text-right">
                 <!-- Gunakan text biasa agar lebih ringan untuk di-print -->
-                <h2 class="text-2xl font-black tracking-widest text-teal-800 uppercase">BERKAT JAYA</h2>
+                <h2 class="text-2xl font-black tracking-widest text-teal-800 uppercase">{{ config('store.name') }}</h2>
                 <p class="text-xs font-bold tracking-[0.2em] text-gunmetal uppercase border-b-2 border-teal-600 pb-2 inline-block mb-2">Toko Alat Listrik</p>
-                <p class="text-slate-600">Jl. Raya Elektronik No. 123</p>
-                <p class="text-slate-600">Kota Teknologi, 12345</p>
-                <p class="text-slate-600">Telp: (021) 555-0198</p>
-                <p class="text-slate-600">Email: info@berkatjaya.com</p>
+                <p class="text-slate-600 max-w-xs ml-auto">{{ config('store.address') }}</p>
+                <p class="text-slate-600">Telp: {{ config('store.phone') }}</p>
             </div>
         </div>
 

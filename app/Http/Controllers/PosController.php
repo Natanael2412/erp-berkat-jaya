@@ -75,6 +75,7 @@ class PosController extends Controller
     {
         $data = $request->validate([
             'payment_method' => ['required', Rule::in(array_keys(Sale::PAYMENT_METHODS))],
+            'payment_reference' => ['nullable', 'string', 'max:100'],
             'amount_paid' => ['nullable', 'numeric', 'min:0'],
             'cart' => ['required', 'array', 'min:1', 'max:100'],
             'cart.*.product_unit_id' => ['required', 'integer', 'exists:product_units,id'],
@@ -83,7 +84,12 @@ class PosController extends Controller
         ], ['cart.required' => 'Keranjang masih kosong.']);
 
         try {
-            $sale = $this->service->checkout($data['cart'], $data['payment_method'], (float) ($data['amount_paid'] ?? 0));
+            $sale = $this->service->checkout(
+                $data['cart'],
+                $data['payment_method'],
+                (float) ($data['amount_paid'] ?? 0),
+                $data['payment_reference'] ?? null,
+            );
         } catch (ValidationException $e) {
             return response()->json(['message' => collect($e->errors())->flatten()->first()], 422);
         }

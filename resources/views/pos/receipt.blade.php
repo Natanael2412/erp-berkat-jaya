@@ -57,9 +57,9 @@
     <button onclick="window.print()" class="no-print print-btn">🖨️ Cetak Struk (Thermal)</button>
 
     <div class="receipt-box">
-        <div class="text-center font-bold mb-1" style="font-size: 16px;">Toko Berkat Jaya</div>
-        <div class="text-center mb-1">Jl. Raya Elektronik No. 123</div>
-        <div class="text-center mb-2">Telp: (021) 555-0198</div>
+        <div class="text-center font-bold mb-1" style="font-size: 16px;">{{ config('store.name') }}</div>
+        <div class="text-center mb-1">{{ config('store.address') }}</div>
+        <div class="text-center mb-2">Telp: {{ config('store.phone') }}</div>
         <div class="border-dashed"></div>
         
         <table>
@@ -68,13 +68,19 @@
                 <td>: {{ \Carbon\Carbon::parse($sale->sale_date)->format('d/m/y H:i') }}</td>
             </tr>
             <tr>
-                <td>Point of Sales (POS)</td>
+                <td>Kasir</td>
                 <td>: {{ mb_substr($sale->cashier->name, 0, 15) }}</td>
             </tr>
             <tr>
                 <td>Nota</td>
                 <td>: {{ $sale->invoice_number }}</td>
             </tr>
+            @if($sale->payment_reference)
+            <tr>
+                <td>Ref. Bayar</td>
+                <td>: {{ $sale->payment_reference }}</td>
+            </tr>
+            @endif
         </table>
         
         <div class="border-dashed"></div>

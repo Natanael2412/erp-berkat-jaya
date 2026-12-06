@@ -18,9 +18,9 @@ class User extends Authenticatable
     use HasFactory, Notifiable;
 
     public const ROLES = [
-        'owner' => 'Owner',
-        'admin' => 'Admin Modul Persediaan',
-        'cashier' => 'Point of Sales (POS)',
+        'owner' => 'Pemilik Toko',
+        'admin' => 'Admin Persediaan',
+        'cashier' => 'Kasir (POS)',
     ];
 
     /**

@@ -3,9 +3,12 @@
 namespace App\Services;
 
 use App\Models\Product;
+use App\Models\ProductBatch;
 use App\Models\ProductUnit;
+use App\Models\StockMovement;
 use App\Support\Accounts;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class ProductService
 {
@@ -113,6 +116,63 @@ class ProductService
                 ->update(['is_active' => false]);
 
             return $product;
+        });
+    }
+
+    /**
+     * Write-off stok rol fisik (rusak, cacat, hilang, atau susut).
+     * Mengeluarkan stok pada HPP Moving Average dan menjurnal Beban Write-off (D) / Persediaan (K).
+     */
+    public function writeOffBatch(ProductBatch $batch, int $qty, string $reason, ?string $date = null): StockMovement
+    {
+        return DB::transaction(function () use ($batch, $qty, $reason, $date) {
+            $products = $this->inventory->lockProducts([$batch->product_id]);
+            $product = $products[$batch->product_id];
+            $product->loadMissing('baseUnit');
+
+            $batch = ProductBatch::whereKey($batch->id)->lockForUpdate()->firstOrFail();
+            $reason = trim($reason);
+
+            if ($reason === '') {
+                throw ValidationException::withMessages(['reason' => 'Alasan write-off wajib diisi.']);
+            }
+            if ($batch->status !== 'active' || $batch->remaining_qty <= 0) {
+                throw ValidationException::withMessages([
+                    'batch' => "Batch {$batch->batch_sku} sudah tidak aktif atau habis.",
+                ]);
+            }
+            if ($qty <= 0 || $qty > $batch->remaining_qty) {
+                throw ValidationException::withMessages([
+                    'qty' => "Kuantitas write-off ({$qty}) tidak valid atau melebihi sisa batch {$batch->batch_sku} ({$batch->remaining_qty}).",
+                ]);
+            }
+
+            $batch->remaining_qty -= $qty;
+            $batch->written_off_at = now();
+            $batch->written_off_by = auth()->id();
+            $batch->write_off_reason = $reason;
+            $batch->status = $batch->remaining_qty <= 0 ? 'written_off' : 'active';
+            $batch->save();
+
+            $txDate = $date ?? now()->toDateString();
+            $hpp = $this->inventory->stockOutAtAverage($product, $qty, 'write_off', $batch, $txDate, $batch->id);
+
+            $movement = StockMovement::where('product_id', $product->id)
+                ->where('product_batch_id', $batch->id)
+                ->where('type', 'write_off')
+                ->latest('id')
+                ->firstOrFail();
+
+            $lossValue = round($qty * $hpp, 2);
+            if ($lossValue > 0) {
+                $unitName = $product->baseUnit?->name ?? 'Unit';
+                $this->journal->post($txDate, "Write-off batch {$batch->batch_sku} ({$qty} {$unitName}): {$reason}", [
+                    ['account' => Accounts::BEBAN_WRITEOFF, 'debit' => $lossValue],
+                    ['account' => Accounts::PERSEDIAAN, 'credit' => $lossValue],
+                ], $batch);
+            }
+
+            return $movement;
         });
     }
 }

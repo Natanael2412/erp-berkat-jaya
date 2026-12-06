@@ -57,7 +57,7 @@ class Product extends Model
 
     public function availableBatches()
     {
-        return $this->batches()->where('is_active', true)->where('remaining_qty', '>', 0);
+        return $this->batches()->where('status', 'active')->where('remaining_qty', '>', 0);
     }
 
     public function hasRollUnit(): bool

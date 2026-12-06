@@ -45,7 +45,7 @@
                     </select>
                     @error('role') <p class="text-red-500 text-sm mt-1">{{ $message }}</p> @enderror
                     <p class="text-xs text-slate-500 mt-2">
-                        <strong>Owner:</strong> Akses penuh. <strong>Admin:</strong> Operasional & Modul Persediaan. <strong>Point of Sales (POS):</strong> Hanya akses Point of Sales (POS).
+                        <strong>Pemilik Toko:</strong> Akses penuh. <strong>Admin Persediaan:</strong> Operasional &amp; Modul Persediaan. <strong>Kasir (POS):</strong> Hanya akses Point of Sales (POS).
                     </p>
                 </div>
 
@@ -56,14 +56,14 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <!-- Password -->
                         <div>
-                            <label for="password" class="label">Password {{ !$user->exists ? '<span class="text-red-500">*</span>' : '' }}</label>
+                            <label for="password" class="label">Password @if(!$user->exists) <span class="text-red-500">*</span> @endif</label>
                             <input type="password" id="password" name="password" class="input" {{ !$user->exists ? 'required' : '' }} autocomplete="new-password">
                             @error('password') <p class="text-red-500 text-sm mt-1">{{ $message }}</p> @enderror
                         </div>
 
                         <!-- Konfirmasi Password -->
                         <div>
-                            <label for="password_confirmation" class="label">Konfirmasi Password {{ !$user->exists ? '<span class="text-red-500">*</span>' : '' }}</label>
+                            <label for="password_confirmation" class="label">Konfirmasi Password @if(!$user->exists) <span class="text-red-500">*</span> @endif</label>
                             <input type="password" id="password_confirmation" name="password_confirmation" class="input" {{ !$user->exists ? 'required' : '' }} autocomplete="new-password">
                         </div>
                     </div>

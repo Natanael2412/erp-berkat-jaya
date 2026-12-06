@@ -19,6 +19,7 @@ final class Accounts
     public const RETUR_PENJUALAN = '4-1200';
     public const HPP = '5-1100';
     public const SELISIH_PERSEDIAAN = '5-1200';
+    public const BEBAN_WRITEOFF = '5-1300';
     public const BEBAN_OPERASIONAL = '6-1100';
 
     /** Definisi lengkap untuk seeder: [kode, nama, tipe, saldo normal, akun kas?] */
@@ -36,8 +37,15 @@ final class Accounts
             [self::RETUR_PENJUALAN, 'Retur & Potongan Penjualan', 'revenue', 'debit', false],
             [self::HPP, 'Harga Pokok Penjualan', 'expense', 'debit', false],
             [self::SELISIH_PERSEDIAAN, 'Selisih Persediaan', 'expense', 'debit', false],
+            [self::BEBAN_WRITEOFF, 'Beban Write-off Persediaan', 'expense', 'debit', false],
             [self::BEBAN_OPERASIONAL, 'Beban Operasional', 'expense', 'debit', false],
         ];
+    }
+
+    /** Seluruh kode akun sistem bawaan untuk proteksi CRUD COA. */
+    public static function systemCodes(): array
+    {
+        return array_column(self::chart(), 0);
     }
 
     /** Akun kas/bank untuk metode pembayaran POS. */

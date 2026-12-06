@@ -7,13 +7,14 @@ use App\Models\Product;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
-use App\Services\CashService;
+use App\Services\JournalService;
 use App\Services\ProductService;
 use App\Services\PurchaseService;
 use App\Services\SalesService;
 use App\Support\Accounts;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Skenario demo end-to-end melalui service asli (bukan insert manual),
@@ -21,7 +22,7 @@ use Illuminate\Support\Facades\Auth;
  */
 class DemoSeeder extends Seeder
 {
-    public function run(ProductService $products, PurchaseService $purchases, SalesService $sales, CashService $cash): void
+    public function run(ProductService $products, PurchaseService $purchases, SalesService $sales, JournalService $journal): void
     {
         if (Product::exists()) {
             $this->command?->warn('Produk sudah ada, DemoSeeder dilewati.');
@@ -33,12 +34,18 @@ class DemoSeeder extends Seeder
         Auth::login($owner);
 
         $u = Unit::pluck('id', 'code');
-        $kas = Account::where('code', Accounts::KAS)->value('id');
         $bank = Account::where('code', Accounts::BANK)->value('id');
         $date = now()->startOfMonth()->toDateString();
 
-        $cash->record(['type' => 'capital', 'cash_account_id' => $kas, 'amount' => 10_000_000, 'description' => 'Setoran modal awal', 'transaction_date' => $date]);
-        $cash->record(['type' => 'capital', 'cash_account_id' => $bank, 'amount' => 15_000_000, 'description' => 'Setoran modal ke rekening toko', 'transaction_date' => $date]);
+        DB::transaction(fn () => $journal->post($date, 'Setoran modal awal', [
+            ['account' => Accounts::KAS, 'debit' => 10_000_000],
+            ['account' => Accounts::MODAL, 'credit' => 10_000_000],
+        ], null, null, 'manual'));
+
+        DB::transaction(fn () => $journal->post($date, 'Setoran modal ke rekening toko', [
+            ['account' => Accounts::BANK, 'debit' => 15_000_000],
+            ['account' => Accounts::MODAL, 'credit' => 15_000_000],
+        ], null, null, 'manual'));
 
         $kabel = $products->create([
             'sku' => 'KBL-NYM-2X15', 'name' => 'Kabel NYM 2x1.5mm Eterna', 'base_unit_id' => $u['M'], 'min_stock' => 50,
@@ -108,7 +115,10 @@ class DemoSeeder extends Seeder
         Auth::login($owner);
         $sales->void($sale, 'Salah input, pelanggan batal.');
 
-        $cash->record(['type' => 'expense', 'cash_account_id' => $kas, 'amount' => 250000, 'description' => 'Listrik & air toko', 'transaction_date' => now()->toDateString()]);
+        DB::transaction(fn () => $journal->post(now()->toDateString(), 'Beban Operasional: Listrik & air toko', [
+            ['account' => Accounts::BEBAN_OPERASIONAL, 'debit' => 250_000],
+            ['account' => Accounts::KAS, 'credit' => 250_000],
+        ], null, null, 'manual'));
 
         Auth::logout();
         $this->command?->info('Data demo berhasil dibuat.');

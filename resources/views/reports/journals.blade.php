@@ -4,8 +4,14 @@
         <p class="page-subtitle">Daftar entri jurnal ganda (double-entry) dari semua transaksi.</p>
     </x-slot>
 
+    <x-slot name="actions">
+        <a href="{{ route('journals.create') }}" class="btn btn-primary btn-sm no-print">+ Input Jurnal Manual</a>
+        <a href="{{ request()->fullUrlWithQuery(['export' => 'csv']) }}" class="btn btn-secondary btn-sm no-print">Export CSV</a>
+        <button type="button" onclick="window.print()" class="btn btn-dark btn-sm no-print">Cetak</button>
+    </x-slot>
+
     <div class="card mb-6">
-        <div class="card-header bg-slate-50">
+        <div class="card-header bg-slate-50 no-print">
             <form method="GET" action="{{ route('reports.journals') }}" class="flex flex-wrap gap-3 items-end w-full">
                 <div>
                     <label class="label">Mulai Tanggal</label>
@@ -63,6 +69,9 @@
                             </td>
                             <td class="border-b-0 pb-0">
                                 <span class="font-mono text-xs text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">{{ $journal->journal_number }}</span>
+                                @if($journal->source_type === 'manual')
+                                    <span class="badge badge-blue ml-2">Manual</span>
+                                @endif
                                 @if($journal->reversalOf)
                                     <span class="badge badge-orange ml-2" title="Pembalik dari jurnal {{ $journal->reversalOf->journal_number }}">Reversal</span>
                                 @endif
@@ -100,7 +109,7 @@
             </table>
         </div>
         @if($journals->hasPages())
-        <div class="border-t border-slate-200 p-4 bg-white">
+        <div class="border-t border-slate-200 p-4 bg-white no-print">
             {{ $journals->links() }}
         </div>
         @endif

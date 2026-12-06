@@ -2,13 +2,17 @@
 
 namespace App\Models;
 
+use App\Support\Accounts;
 use Illuminate\Database\Eloquent\Model;
 
 class Account extends Model
 {
-    protected $fillable = ['code', 'name', 'type', 'normal_balance', 'is_cash'];
+    protected $fillable = ['code', 'name', 'type', 'normal_balance', 'is_cash', 'is_active'];
 
-    protected $casts = ['is_cash' => 'boolean'];
+    protected $casts = [
+        'is_cash' => 'boolean',
+        'is_active' => 'boolean',
+    ];
 
     public const TYPES = [
         'asset' => 'Aset',
@@ -26,6 +30,11 @@ class Account extends Model
     public function typeLabel(): string
     {
         return self::TYPES[$this->type] ?? $this->type;
+    }
+
+    public function isSystemAccount(): bool
+    {
+        return in_array($this->code, Accounts::systemCodes(), true);
     }
 
     /** Saldo sesuai saldo normal akun (positif = sesuai saldo normal). */

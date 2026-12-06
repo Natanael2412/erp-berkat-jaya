@@ -11,9 +11,6 @@
         <link href="https://fonts.bunny.net/css?family=inter:400,500,600,700,800,900&display=swap" rel="stylesheet" />
 
         @vite(['resources/css/app.css', 'resources/js/app.js'])
-        
-        <!-- AlpineJS -->
-        <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     </head>
     <body class="font-sans antialiased bg-slate-100 text-slate-800 min-h-screen select-none" 
           x-data="posSystem()"
@@ -35,13 +32,21 @@
 
             <div class="flex items-center gap-4 text-xs font-semibold">
                 <div class="hidden sm:flex items-center gap-3 bg-white/10 px-3 py-1.5 rounded-lg border border-white/10">
-                    <span class="text-slate-300">Point of Sales (POS): <strong class="text-white">{{ auth()->user()->name }}</strong></span>
+                    <span class="text-slate-300">Kasir: <strong class="text-white">{{ auth()->user()->name }}</strong></span>
                     <span class="text-slate-500">|</span>
                     <span class="text-emerald-400">Transaksi Hari Ini: <strong>{{ $todayCount ?? 0 }}</strong> ({{ rp($todayTotal ?? 0) }})</span>
                 </div>
-                <a href="{{ route('dashboard') }}" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1.5">
-                    <span>&larr; Dashboard</span>
-                </a>
+                @if(auth()->user()->hasRole('owner', 'admin'))
+                    <a href="{{ route('dashboard') }}" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1.5">
+                        <span>&larr; Dashboard</span>
+                    </a>
+                @endif
+                <form method="POST" action="{{ route('logout') }}">
+                    @csrf
+                    <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-200 hover:text-white border border-red-500/30 transition">
+                        Keluar
+                    </button>
+                </form>
             </div>
         </header>
 
@@ -288,6 +293,16 @@
                         </div>
                     </div>
 
+                    {{-- Input Referensi Pembayaran (Transfer / QRIS) --}}
+                    <div x-show="paymentMethod !== 'cash'" x-cloak class="space-y-1 pt-1 border-t border-slate-100">
+                        <label class="block text-xs font-bold text-slate-600">No. Referensi (Transfer/QRIS)</label>
+                        <input type="text"
+                               x-model="paymentReference"
+                               maxlength="100"
+                               placeholder="Opsional: No. Ref / RRN / Bukti"
+                               class="w-full py-1.5 px-2.5 border border-slate-300 rounded-lg text-xs font-mono font-medium text-slate-900 focus:ring-1 focus:ring-brand-teal focus:border-brand-teal">
+                    </div>
+
                     {{-- Input Uang Tunai & Kembalian (Khusus Tunai) --}}
                     <div x-show="paymentMethod === 'cash'" class="space-y-2 pt-1 border-t border-slate-100">
                         <div class="flex items-center justify-between gap-3">
@@ -344,6 +359,7 @@
                     products: @json($products),
                     cart: [],
                     paymentMethod: 'cash',
+                    paymentReference: '',
                     amountPaid: 0,
                     isProcessing: false,
                     
@@ -541,6 +557,7 @@
                         try {
                             const payload = {
                                 payment_method: this.paymentMethod,
+                                payment_reference: this.paymentMethod !== 'cash' ? (this.paymentReference || null) : null,
                                 amount_paid: this.paymentMethod === 'cash' ? this.amountPaid : this.totalAmount,
                                 cart: this.cart.map(item => ({
                                     product_unit_id: item.product_unit_id,

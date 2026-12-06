@@ -4,8 +4,13 @@
         <p class="page-subtitle">Ringkasan saldo buku besar dari setiap akun hingga tanggal yang ditentukan.</p>
     </x-slot>
 
+    <x-slot name="actions">
+        <a href="{{ request()->fullUrlWithQuery(['export' => 'csv']) }}" class="btn btn-secondary btn-sm no-print">Export CSV</a>
+        <button type="button" onclick="window.print()" class="btn btn-dark btn-sm no-print">Cetak</button>
+    </x-slot>
+
     <div class="card max-w-4xl mx-auto mb-6">
-        <div class="card-header bg-slate-50">
+        <div class="card-header bg-slate-50 no-print">
             <form method="GET" action="{{ route('reports.trial-balance') }}" class="flex gap-3 items-end">
                 <div>
                     <label class="label">Per Tanggal</label>

@@ -33,7 +33,7 @@
                     <select name="status" class="input w-36">
                         <option value="">Semua</option>
                         <option value="completed" {{ request('status') === 'completed' ? 'selected' : '' }}>Selesai</option>
-                        <option value="voided" {{ request('status') === 'voided' ? 'selected' : '' }}>Dibatalkan</option>
+                        <option value="void" {{ request('status') === 'void' ? 'selected' : '' }}>Dibatalkan</option>
                     </select>
                 </div>
                 <div class="flex-1 min-w-[200px]">
@@ -52,7 +52,7 @@
                     <tr>
                         <th>Tanggal & Waktu</th>
                         <th>No. Struk (Invoice)</th>
-                        <th>Point of Sales (POS)</th>
+                        <th>Kasir</th>
                         <th>Metode Bayar</th>
                         <th class="text-right">Total Transaksi</th>
                         <th class="text-center">Status</th>
@@ -73,7 +73,7 @@
                         <td class="text-center">
                             @if($sale->status === 'completed')
                                 <span class="badge badge-green">Selesai</span>
-                            @elseif($sale->status === 'voided')
+                            @elseif($sale->status === 'void')
                                 <span class="badge badge-red">Void</span>
                             @else
                                 <span class="badge badge-gray">{{ $sale->status }}</span>

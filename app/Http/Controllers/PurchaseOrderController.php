@@ -4,10 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Models\Account;
 use App\Models\Product;
+use App\Models\ProductBatch;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Services\PurchaseService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class PurchaseOrderController extends Controller
 {
@@ -82,7 +85,7 @@ class PurchaseOrderController extends Controller
 
         return view('purchase_orders.show', [
             'po' => $purchaseOrder,
-            'cashAccounts' => Account::where('is_cash', true)->orderBy('code')->get(),
+            'cashAccounts' => Account::where('is_cash', true)->where('is_active', true)->orderBy('code')->get(),
         ]);
     }
 
@@ -117,13 +120,30 @@ class PurchaseOrderController extends Controller
 
     public function returnForm(PurchaseOrder $purchaseOrder)
     {
-        $purchaseOrder->load(['supplier', 'items.productUnit.product', 'items.productUnit.unit', ...PurchaseOrder::SUMMARY_RELATIONS]);
+        $purchaseOrder->load([
+            'supplier',
+            'items.productUnit.product.baseUnit',
+            'items.productUnit.unit',
+            ...PurchaseOrder::SUMMARY_RELATIONS,
+        ]);
 
         if ($purchaseOrder->items->every(fn ($i) => $i->qtyReturnable() <= 0)) {
             return redirect()->route('purchase-orders.show', $purchaseOrder)->with('error', 'Belum ada barang diterima yang bisa diretur.');
         }
 
-        return view('purchase_orders.return', ['po' => $purchaseOrder]);
+        $poItemIds = $purchaseOrder->items->pluck('id')->all();
+        $batchesByItem = ProductBatch::with('goodsReceipt')
+            ->whereIn('purchase_order_item_id', $poItemIds)
+            ->where('status', 'active')
+            ->where('remaining_qty', '>', 0)
+            ->orderBy('id')
+            ->get()
+            ->groupBy('purchase_order_item_id');
+
+        return view('purchase_orders.return', [
+            'po' => $purchaseOrder,
+            'batchesByItem' => $batchesByItem,
+        ]);
     }
 
     public function returnGoods(Request $request, PurchaseOrder $purchaseOrder)
@@ -133,11 +153,20 @@ class PurchaseOrderController extends Controller
             'reason' => ['required', 'string', 'max:255'],
             'items' => ['required', 'array'],
             'items.*' => ['nullable', 'integer', 'min:0'],
+            'batch_ids' => ['nullable', 'array'],
+            'batch_ids.*' => ['array'],
+            'batch_ids.*.*' => ['integer', 'exists:product_batches,id'],
         ], [
             'items.*.integer' => 'Kuantitas retur harus berupa bilangan bulat (Integer).',
         ]);
 
-        $return = $this->service->returnGoods($purchaseOrder, $data['return_date'], $data['items'], $data['reason']);
+        $return = $this->service->returnGoods(
+            $purchaseOrder,
+            $data['return_date'],
+            $data['items'],
+            $data['reason'],
+            $data['batch_ids'] ?? [],
+        );
 
         return redirect()->route('purchase-orders.show', $purchaseOrder)
             ->with('success', "Retur {$return->return_number} disimpan. Stok dan utang telah dikurangi.");
@@ -148,11 +177,31 @@ class PurchaseOrderController extends Controller
         $data = $request->validate([
             'payment_date' => ['required', 'date', 'before_or_equal:today'],
             'amount' => ['required', 'numeric', 'gt:0'],
-            'account_id' => ['required', 'exists:accounts,id'],
+            'account_id' => ['required', Rule::exists('accounts', 'id')->where('is_cash', true)->where('is_active', true)],
+            'proof' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:2048'],
             'notes' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $payment = $this->service->pay($purchaseOrder, $data['payment_date'], (float) $data['amount'], (int) $data['account_id'], $data['notes'] ?? null);
+        $proofPath = $request->hasFile('proof')
+            ? $request->file('proof')->store('payment-proofs', 'public')
+            : null;
+
+        try {
+            $payment = $this->service->pay(
+                $purchaseOrder,
+                $data['payment_date'],
+                (float) $data['amount'],
+                (int) $data['account_id'],
+                $data['notes'] ?? null,
+                $proofPath,
+            );
+        } catch (\Throwable $e) {
+            if ($proofPath) {
+                Storage::disk('public')->delete($proofPath);
+            }
+
+            throw $e;
+        }
 
         return back()->with('success', "Pembayaran {$payment->payment_number} sebesar " . rp($payment->amount) . ' dicatat.');
     }

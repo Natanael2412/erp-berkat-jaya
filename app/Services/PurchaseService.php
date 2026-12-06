@@ -168,10 +168,16 @@ class PurchaseService
      * bila sisa stok tidak bisa menyerap selisih nilai, selisihnya ke akun Selisih Persediaan.
      *
      * @param  array<int, float>  $lines  qty retur (satuan beli) keyed by purchase_order_item_id
+     * @param  array<int, array<int, int|string>>  $selectedBatchIdsByItem  batch_ids terpilih per purchase_order_item_id
      */
-    public function returnGoods(PurchaseOrder $po, string $date, array $lines, ?string $reason = null): PurchaseReturn
-    {
-        return DB::transaction(function () use ($po, $date, $lines, $reason) {
+    public function returnGoods(
+        PurchaseOrder $po,
+        string $date,
+        array $lines,
+        ?string $reason = null,
+        array $selectedBatchIdsByItem = [],
+    ): PurchaseReturn {
+        return DB::transaction(function () use ($po, $date, $lines, $reason, $selectedBatchIdsByItem) {
             $po = PurchaseOrder::whereKey($po->id)->lockForUpdate()->firstOrFail();
             $po->load([...PurchaseOrder::SUMMARY_RELATIONS, 'items.productUnit.product', 'items.productUnit.unit']);
 
@@ -229,19 +235,58 @@ class PurchaseService
 
                 if ($unitCode === 'ROLL' && $factor > 1) {
                     $rollsToReturn = (int) round($qty);
-                    $batches = ProductBatch::where('product_id', $product->id)
-                        ->where('remaining_qty', '>=', $factor)
-                        ->orderByDesc('id')
-                        ->lockForUpdate()
-                        ->limit($rollsToReturn)
-                        ->get();
+                    $selectedIds = array_values(array_unique(array_map('intval', array_filter($selectedBatchIdsByItem[$item->id] ?? []))));
+
+                    if (! empty($selectedIds)) {
+                        if (count($selectedIds) !== $rollsToReturn) {
+                            throw ValidationException::withMessages([
+                                "batch_ids.{$item->id}" => 'Jumlah batch rol yang dipilih (' . count($selectedIds) . ") harus sama dengan jumlah retur ({$rollsToReturn} rol).",
+                            ]);
+                        }
+
+                        $batches = ProductBatch::whereIn('id', $selectedIds)
+                            ->where('product_id', $product->id)
+                            ->where('purchase_order_item_id', $item->id)
+                            ->where('status', 'active')
+                            ->where('remaining_qty', '>=', $factor)
+                            ->orderBy('id')
+                            ->lockForUpdate()
+                            ->get();
+
+                        if ($batches->count() !== $rollsToReturn) {
+                            throw ValidationException::withMessages([
+                                "batch_ids.{$item->id}" => 'Batch rol yang dipilih tidak valid, bukan milik PO ini, atau sisa stok batch tidak mencukupi (sudah terpotong).',
+                            ]);
+                        }
+                    } else {
+                        $batches = ProductBatch::where('product_id', $product->id)
+                            ->where('purchase_order_item_id', $item->id)
+                            ->where('status', 'active')
+                            ->where('remaining_qty', '>=', $factor)
+                            ->orderByDesc('id')
+                            ->lockForUpdate()
+                            ->limit($rollsToReturn)
+                            ->get();
+
+                        if ($batches->count() < $rollsToReturn) {
+                            throw ValidationException::withMessages([
+                                "items.{$item->id}" => "Jumlah rol utuh dari PO ini tidak mencukupi untuk diretur (tersedia {$batches->count()} rol utuh, diminta {$rollsToReturn} rol).",
+                            ]);
+                        }
+                    }
 
                     foreach ($batches as $batch) {
-                        $batch->decrement('remaining_qty', $factor);
-                    }
-                }
+                        $batch->remaining_qty -= $factor;
+                        if ($batch->remaining_qty <= 0) {
+                            $batch->status = 'exhausted';
+                        }
+                        $batch->save();
 
-                $residual += $this->inventory->stockOutAtCost($product, $baseQty, $item->baseUnitCost(), 'purchase_return', $return, $date);
+                        $residual += $this->inventory->stockOutAtCost($product, $factor, $item->baseUnitCost(), 'purchase_return', $return, $date, $batch->id);
+                    }
+                } else {
+                    $residual += $this->inventory->stockOutAtCost($product, $baseQty, $item->baseUnitCost(), 'purchase_return', $return, $date);
+                }
 
                 $totalValue += $returnItem->value($item);
             }
@@ -267,9 +312,9 @@ class PurchaseService
         });
     }
 
-    public function pay(PurchaseOrder $po, string $date, float $amount, int $accountId, ?string $notes = null): SupplierPayment
+    public function pay(PurchaseOrder $po, string $date, float $amount, int $accountId, ?string $notes = null, ?string $proofPath = null): SupplierPayment
     {
-        return DB::transaction(function () use ($po, $date, $amount, $accountId, $notes) {
+        return DB::transaction(function () use ($po, $date, $amount, $accountId, $notes, $proofPath) {
             $po = PurchaseOrder::whereKey($po->id)->lockForUpdate()->firstOrFail();
             $po->load(PurchaseOrder::SUMMARY_RELATIONS);
 
@@ -282,7 +327,7 @@ class PurchaseService
                 throw ValidationException::withMessages(['amount' => 'Nominal melebihi sisa utang (Rp ' . number_format($outstanding, 0, ',', '.') . ').']);
             }
 
-            $account = Account::whereKey($accountId)->where('is_cash', true)->lockForUpdate()->firstOrFail();
+            $account = Account::whereKey($accountId)->where('is_cash', true)->where('is_active', true)->lockForUpdate()->firstOrFail();
             $balance = $account->balance();
             if ($amount - $balance > 0.005) {
                 throw ValidationException::withMessages([
@@ -296,6 +341,7 @@ class PurchaseService
                 'payment_date' => $date,
                 'amount' => $amount,
                 'account_id' => $account->id,
+                'proof_path' => $proofPath,
                 'notes' => $notes,
                 'created_by' => auth()->id(),
             ]);
