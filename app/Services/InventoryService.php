@@ -12,7 +12,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Mesin persediaan: metode HPP Rata-rata Bergerak (Moving Average) + kartu stok + manajemen batch rol.
+ * Mesin persediaan terpadu berbasis Unified product_batches (FIFO) + kartu stok + cache HPP rata-rata tertimbang.
  *
  * Semua method mengasumsikan baris produk SUDAH di-lock lewat lockProducts()
  * di dalam DB::transaction() (pessimistic locking).
@@ -39,11 +39,12 @@ class InventoryService
     }
 
     /**
-     * Generate nomor SKU Batch unik untuk satu rol fisik (misal: KBL-NYM-2X15-ROL001).
+     * Generate nomor SKU Batch unik: -ROL001 untuk produk kabel rol, -BCH001 untuk produk non-kabel.
      */
     public function nextBatchSku(Product $product): string
     {
-        $prefix = $product->sku . '-ROL';
+        $suffix = $product->hasRollUnit() ? '-ROL' : '-BCH';
+        $prefix = $product->sku . $suffix;
         $count = ProductBatch::where('product_id', $product->id)->count();
         $seq = $count + 1;
 
@@ -55,7 +56,41 @@ class InventoryService
     }
 
     /**
-     * Buat entitas stok rol fisik terpisah (ProductBatch) dan catat mutasi masuk per rol.
+     * Buat batch persediaan terpadu (untuk Kabel maupun Non-Kabel) dan catat mutasi masuk.
+     */
+    public function createBatch(
+        Product $product,
+        int $qtyBase,
+        float $unitCost,
+        string $movementType,
+        ?Model $source,
+        CarbonInterface|string $date,
+        string $batchSourceType = 'goods_receipt',
+        ?int $goodsReceiptId = null,
+        ?int $poItemId = null,
+        ?string $notes = null,
+    ): ProductBatch {
+        $batch = ProductBatch::create([
+            'product_id' => $product->id,
+            'source_type' => $batchSourceType,
+            'goods_receipt_id' => $goodsReceiptId,
+            'purchase_order_item_id' => $poItemId,
+            'batch_sku' => $this->nextBatchSku($product),
+            'initial_qty' => $qtyBase,
+            'remaining_qty' => $qtyBase,
+            'quarantined_qty' => 0,
+            'unit_cost' => round($unitCost, 4),
+            'received_date' => $date instanceof CarbonInterface ? $date->toDateString() : substr((string) $date, 0, 10),
+            'status' => 'active',
+        ]);
+
+        $this->stockIn($product, $qtyBase, $unitCost, $movementType, $source, $date, $batch->id, $notes);
+
+        return $batch;
+    }
+
+    /**
+     * Wrapper kompatibel untuk pembuatan batch rol fisik kabel.
      */
     public function createRollBatch(
         Product $product,
@@ -66,26 +101,51 @@ class InventoryService
         CarbonInterface|string $date,
         ?int $goodsReceiptId = null,
         ?int $poItemId = null,
+        ?string $batchSourceType = null,
+        ?string $notes = null,
     ): ProductBatch {
-        $batch = ProductBatch::create([
-            'product_id' => $product->id,
-            'goods_receipt_id' => $goodsReceiptId,
-            'purchase_order_item_id' => $poItemId,
-            'batch_sku' => $this->nextBatchSku($product),
-            'initial_qty' => $qtyBase,
-            'remaining_qty' => $qtyBase,
-            'unit_cost' => round($unitCost, 4),
-            'received_date' => $date instanceof CarbonInterface ? $date->toDateString() : substr((string) $date, 0, 10),
-            'status' => 'active',
-        ]);
+        $resolvedSourceType = $batchSourceType ?? ($goodsReceiptId ? 'goods_receipt' : 'opening_balance');
 
-        $this->stockIn($product, $qtyBase, $unitCost, $type, $source, $date, $batch->id);
-
-        return $batch;
+        return $this->createBatch(
+            $product,
+            $qtyBase,
+            $unitCost,
+            $type,
+            $source,
+            $date,
+            $resolvedSourceType,
+            $goodsReceiptId,
+            $poItemId,
+            $notes,
+        );
     }
 
     /**
-     * Barang masuk. HPP baru = ((stok lama x HPP lama) + (qty masuk x biaya)) / (stok lama + qty masuk).
+     * Hitung ulang stok & HPP rata-rata tertimbang dari seluruh batch aktif produk.
+     *
+     * @return array{0: float, 1: float, 2: float}|null [qty, hpp, totalValue]
+     */
+    public function recalculateFromBatches(Product $product): ?array
+    {
+        if (! ProductBatch::where('product_id', $product->id)->exists()) {
+            return null;
+        }
+
+        $activeBatches = ProductBatch::where('product_id', $product->id)
+            ->where('status', 'active')
+            ->where('remaining_qty', '>', 0)
+            ->get(['remaining_qty', 'unit_cost']);
+
+        $newQty = (float) $activeBatches->sum('remaining_qty');
+        $totalVal = (float) $activeBatches->sum(fn ($b) => (int) $b->remaining_qty * (float) $b->unit_cost);
+        $newHpp = $newQty > 0 ? round($totalVal / $newQty, 4) : 0.0;
+
+        return [$newQty, $newHpp, $totalVal];
+    }
+
+    /**
+     * Barang masuk. Jika produk berbasis batch, saldo dan HPP disinkronkan langsung dari batch aktif
+     * (dengan catatan batch terkait sudah disimpan sebelum memanggil stockIn).
      */
     public function stockIn(
         Product $product,
@@ -95,26 +155,29 @@ class InventoryService
         ?Model $source,
         CarbonInterface|string $date,
         ?int $batchId = null,
+        ?string $notes = null,
     ): StockMovement {
         if ($qtyBase <= 0) {
             throw new \DomainException('Qty masuk harus lebih dari 0.');
         }
 
-        $oldQty = (float) $product->current_stock;
-        $oldHpp = (float) $product->current_hpp;
-        $newQty = round($oldQty + $qtyBase, 4);
+        $calc = $batchId !== null ? $this->recalculateFromBatches($product) : null;
+        if ($calc !== null) {
+            [$newQty, $newHpp] = $calc;
+        } else {
+            $oldQty = (float) $product->current_stock;
+            $oldHpp = (float) $product->current_hpp;
+            $newQty = round($oldQty + $qtyBase, 4);
+            $newHpp = $newQty > 0
+                ? round((($oldQty * $oldHpp) + ($qtyBase * $unitCost)) / $newQty, 4)
+                : round($unitCost, 4);
+        }
 
-        $newHpp = $newQty > 0
-            ? round((($oldQty * $oldHpp) + ($qtyBase * $unitCost)) / $newQty, 4)
-            : round($unitCost, 4);
-
-        return $this->apply($product, $newQty, $newHpp, $type, $source, $date, $qtyBase, 0, $unitCost, $batchId);
+        return $this->apply($product, $newQty, $newHpp, $type, $source, $date, $qtyBase, 0, $unitCost, $batchId, $notes);
     }
 
     /**
-     * Barang keluar karena penjualan: dibebankan sebesar HPP saat ini. HPP tidak berubah.
-     *
-     * @return float HPP per satuan dasar yang dipakai
+     * Barang keluar dengan HPP rata-rata saat ini (untuk kompatibilitas non-batch).
      */
     public function stockOutAtAverage(
         Product $product,
@@ -123,23 +186,23 @@ class InventoryService
         ?Model $source,
         CarbonInterface|string $date,
         ?int $batchId = null,
+        ?string $notes = null,
     ): float {
         $this->assertAvailable($product, $qtyBase);
 
         $hpp = (float) $product->current_hpp;
         $newQty = round((float) $product->current_stock - $qtyBase, 4);
 
-        $this->apply($product, $newQty, $hpp, $type, $source, $date, 0, $qtyBase, $hpp, $batchId);
+        $this->apply($product, $newQty, $hpp, $type, $source, $date, 0, $qtyBase, $hpp, $batchId, $notes);
 
         return $hpp;
     }
 
     /**
-     * Barang keluar dengan biaya tertentu (retur pembelian: dikeluarkan sebesar harga beli).
-     * HPP sisa dihitung ulang: (nilai lama - nilai keluar) / qty sisa.
+     * Barang keluar dengan biaya spesifik batch (penjualan FIFO, write-off, retur pembelian).
+     * Pastikan perubahan remaining_qty batch SUDAH disimpan ke DB sebelum memanggil method ini.
      *
-     * @return float Selisih nilai yang tidak bisa diserap sisa stok (positif = rugi selisih),
-     *               harus dijurnal ke akun Selisih Persediaan agar buku besar = kartu stok.
+     * @return float Selisih nilai (0.0 untuk stok berbasis Unified product_batches)
      */
     public function stockOutAtCost(
         Product $product,
@@ -149,23 +212,33 @@ class InventoryService
         ?Model $source,
         CarbonInterface|string $date,
         ?int $batchId = null,
+        ?string $notes = null,
     ): float {
         $this->assertAvailable($product, $qtyBase);
 
-        $oldQty = (float) $product->current_stock;
-        $remainingValue = ($oldQty * (float) $product->current_hpp) - ($qtyBase * $unitCost);
-        $newQty = round($oldQty - $qtyBase, 4);
+        $calc = $batchId !== null ? $this->recalculateFromBatches($product) : null;
+        if ($calc !== null) {
+            [$newQty, $newHpp] = $calc;
+            $residual = 0.0;
+        } else {
+            $oldQty = (float) $product->current_stock;
+            $remainingValue = ($oldQty * (float) $product->current_hpp) - ($qtyBase * $unitCost);
+            $newQty = round($oldQty - $qtyBase, 4);
 
-        $targetValue = $newQty > 0 ? max(0, $remainingValue) : 0;
-        $newHpp = $newQty > 0 ? round($targetValue / $newQty, 4) : 0;
-        $residual = round($remainingValue - $targetValue, 2);
+            $targetValue = $newQty > 0 ? max(0, $remainingValue) : 0;
+            $newHpp = $newQty > 0 ? round($targetValue / $newQty, 4) : 0;
+            $residual = round($remainingValue - $targetValue, 2);
+            if (abs($residual) < 0.01) {
+                $residual = 0.0;
+            }
+        }
 
-        $this->apply($product, $newQty, $newHpp, $type, $source, $date, 0, $qtyBase, $unitCost, $batchId);
+        $this->apply($product, $newQty, $newHpp, $type, $source, $date, 0, $qtyBase, $unitCost, $batchId, $notes);
 
-        return abs($residual) < 0.01 ? 0.0 : $residual;
+        return $residual;
     }
 
-    public function writeOffBatch(ProductBatch $batch, int $qty, string $reason, ?string $date = null): StockMovement
+    public function writeOffBatch(ProductBatch $batch, ?int $qty = null, string $reason = '', ?string $date = null): StockMovement
     {
         return app(ProductService::class)->writeOffBatch($batch, $qty, $reason, $date);
     }
@@ -196,6 +269,7 @@ class InventoryService
         float $qtyOut,
         float $unitCost,
         ?int $batchId = null,
+        ?string $notes = null,
     ): StockMovement {
         $product->forceFill([
             'current_stock' => $newQty,
@@ -214,6 +288,7 @@ class InventoryService
             'unit_cost' => round($unitCost, 4),
             'balance_qty' => $newQty,
             'balance_hpp' => $newHpp,
+            'notes' => $notes,
             'created_by' => auth()->id(),
         ]);
     }

@@ -1,11 +1,12 @@
 <x-app-layout>
     <x-slot name="header">
         <h2 class="page-title">Jurnal Umum</h2>
-        <p class="page-subtitle">Daftar entri jurnal ganda (double-entry) dari semua transaksi.</p>
+        <p class="page-subtitle">Daftar entri jurnal ganda (double-entry) dari semua transaksi · {{ $period['label'] ?? '' }}.</p>
     </x-slot>
 
     <x-slot name="actions">
-        <a href="{{ route('journals.create') }}" class="btn btn-primary btn-sm no-print">+ Input Jurnal Manual</a>
+        <a href="{{ route('journals.create') }}" class="btn btn-primary btn-sm no-print">+ Input Jurnal</a>
+        <a href="{{ request()->fullUrlWithQuery(['export' => 'pdf']) }}" class="btn btn-secondary btn-sm no-print">Export PDF</a>
         <a href="{{ request()->fullUrlWithQuery(['export' => 'csv']) }}" class="btn btn-secondary btn-sm no-print">Export CSV</a>
         <button type="button" onclick="window.print()" class="btn btn-dark btn-sm no-print">Cetak</button>
     </x-slot>
@@ -13,19 +14,12 @@
     <div class="card mb-6">
         <div class="card-header bg-slate-50 no-print">
             <form method="GET" action="{{ route('reports.journals') }}" class="flex flex-wrap gap-3 items-end w-full">
-                <div>
-                    <label class="label">Mulai Tanggal</label>
-                    <input type="date" name="from" value="{{ $from }}" class="input w-40">
-                </div>
-                <div>
-                    <label class="label">Sampai Tanggal</label>
-                    <input type="date" name="to" value="{{ $to }}" class="input w-40">
-                </div>
+                @include('reports.partials.period-filter', ['period' => $period])
                 <div class="flex-1 min-w-[200px]">
                     <label class="label">Pencarian Jurnal / Keterangan</label>
-                    <input type="text" name="q" value="{{ request('q') }}" placeholder="Contoh: JU-2026..." class="input">
+                    <input type="text" name="q" value="{{ request('q') }}" placeholder="Contoh: JU-2026 / OB-2026..." class="input">
                 </div>
-                <div>
+                <div class="flex gap-2">
                     <button type="submit" class="btn btn-dark">Tampilkan</button>
                     <a href="{{ route('reports.journals') }}" class="btn btn-ghost">Reset</a>
                 </div>
@@ -43,20 +37,20 @@
                 </div>
                 <div>
                     @if(abs($totalDebit - $totalCredit) < 0.01)
-                        <span class="badge badge-green"><svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg> Seimbang (Balanced)</span>
+                        <span class="badge badge-green">Seimbang (Balanced)</span>
                     @else
-                        <span class="badge badge-red"><svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg> Tidak Seimbang (Unbalanced)</span>
+                        <span class="badge badge-red">Tidak Seimbang (Unbalanced)</span>
                     @endif
                 </div>
             </div>
         </div>
-        
+
         <div class="table-wrap">
             <table class="table">
                 <thead>
                     <tr>
-                        <th class="w-1/6">Tgl & Ref</th>
-                        <th class="w-1/2">Nama Akun & Keterangan</th>
+                        <th class="w-1/6">Tgl &amp; Ref</th>
+                        <th class="w-1/2">Nama Akun &amp; Keterangan</th>
                         <th class="text-right w-1/6">Debit</th>
                         <th class="text-right w-1/6">Kredit</th>
                     </tr>
@@ -69,7 +63,11 @@
                             </td>
                             <td class="border-b-0 pb-0">
                                 <span class="font-mono text-xs text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">{{ $journal->journal_number }}</span>
-                                @if($journal->source_type === 'manual')
+                                @if($journal->source_type === 'opening_balance')
+                                    <span class="badge badge-teal ml-2">Saldo Awal</span>
+                                @elseif($journal->template_type)
+                                    <span class="badge badge-blue ml-2">Template: {{ \App\Models\Journal::TEMPLATE_TYPES[$journal->template_type] ?? $journal->template_type }}</span>
+                                @elseif($journal->source_type === 'manual')
                                     <span class="badge badge-blue ml-2">Manual</span>
                                 @endif
                                 @if($journal->reversalOf)

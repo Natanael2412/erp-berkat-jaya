@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Account;
+use App\Models\Journal;
 use App\Services\JournalService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,11 +18,20 @@ class ManualJournalController extends Controller
     {
         $accounts = Account::where('is_active', true)->orderBy('code')->get();
 
-        return view('journals.create', compact('accounts'));
+        return view('journals.create', [
+            'accounts' => $accounts,
+            'cashAccounts' => $accounts->where('is_cash', true)->values(),
+            'expenseAccounts' => $accounts->where('type', 'expense')->values(),
+            'equityAccounts' => $accounts->where('type', 'equity')->values(),
+        ]);
     }
 
     public function store(Request $request)
     {
+        if ($request->filled('template_type')) {
+            return $this->storeTemplate($request);
+        }
+
         $data = $request->validate([
             'journal_date' => ['required', 'date', 'before_or_equal:today'],
             'description' => ['required', 'string', 'max:255'],
@@ -99,10 +109,78 @@ class ManualJournalController extends Controller
             null,
             null,
             'manual',
+            null,
         ));
 
         return redirect()->route('reports.journals')
             ->with('success', "Jurnal manual {$journal->journal_number} berhasil diposting.");
     }
-}
 
+    private function storeTemplate(Request $request)
+    {
+        $templateType = (string) $request->input('template_type');
+
+        $rules = [
+            'template_type' => ['required', Rule::in(array_keys(Journal::TEMPLATE_TYPES))],
+            'journal_date' => ['required', 'date', 'before_or_equal:today'],
+            'description' => ['required', 'string', 'max:255'],
+            'amount' => ['required', 'numeric', 'gt:0'],
+        ];
+
+        $messages = [];
+        switch ($templateType) {
+            case 'expense':
+                $rules['expense_account_id'] = ['required', Rule::exists('accounts', 'id')->where('type', 'expense')->where('is_active', true)];
+                $rules['cash_account_id'] = ['required', Rule::exists('accounts', 'id')->where('is_cash', true)->where('is_active', true)];
+                break;
+
+            case 'transfer':
+                $rules['from_account_id'] = ['required', Rule::exists('accounts', 'id')->where('is_cash', true)->where('is_active', true)];
+                $rules['to_account_id'] = ['required', 'different:from_account_id', Rule::exists('accounts', 'id')->where('is_cash', true)->where('is_active', true)];
+                $messages['to_account_id.different'] = 'Akun tujuan transfer harus berbeda dari akun asal.';
+                break;
+
+            case 'capital':
+            case 'drawing':
+                $rules['cash_account_id'] = ['required', Rule::exists('accounts', 'id')->where('is_cash', true)->where('is_active', true)];
+                $rules['equity_account_id'] = ['required', Rule::exists('accounts', 'id')->where('type', 'equity')->where('is_active', true)];
+                break;
+        }
+
+        $data = $request->validate($rules, $messages);
+        $amount = round((float) $data['amount'], 2);
+
+        [$debitAccount, $creditAccount] = match ($templateType) {
+            'expense' => [
+                Account::findOrFail($data['expense_account_id']),
+                Account::findOrFail($data['cash_account_id']),
+            ],
+            'transfer' => [
+                Account::findOrFail($data['to_account_id']),
+                Account::findOrFail($data['from_account_id']),
+            ],
+            'capital' => [
+                Account::findOrFail($data['cash_account_id']),
+                Account::findOrFail($data['equity_account_id']),
+            ],
+            'drawing' => [
+                Account::findOrFail($data['equity_account_id']),
+                Account::findOrFail($data['cash_account_id']),
+            ],
+        };
+
+        $journal = $this->journal->postTemplate(
+            $templateType,
+            $data['journal_date'],
+            trim($data['description']),
+            $amount,
+            $debitAccount,
+            $creditAccount,
+        );
+
+        $label = Journal::TEMPLATE_TYPES[$templateType];
+
+        return redirect()->route('reports.journals')
+            ->with('success', "Jurnal template ({$label}) {$journal->journal_number} berhasil diposting.");
+    }
+}

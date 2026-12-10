@@ -268,21 +268,38 @@ class FinalSmokeTest extends TestCase
         $invLedger = Account::where('code', Accounts::PERSEDIAAN)->firstOrFail()->balance();
         $this->assertEqualsWithDelta($stockValue, $invLedger, 1.0, 'Nilai kartu stok != saldo akun 1-1300');
 
-        // 4. Total sisa utang PO terbuka == saldo akun 2-1100 (Utang Usaha)
+        // 4. Total sisa utang PO terbuka + sisa Utang Saldo Awal == saldo akun 2-1100 (Utang Usaha)
         $openPayables = PurchaseOrder::with(PurchaseOrder::SUMMARY_RELATIONS)
             ->where('status', '!=', 'cancelled')
             ->get()
             ->sum(fn (PurchaseOrder $po) => max(0, $po->outstandingAmount()));
+        $obPayables = \App\Models\OpeningBalanceItem::where('status', 'locked')
+            ->where('item_type', 'payable')
+            ->get()
+            ->sum(fn ($ob) => $ob->remainingAmount());
         $payableLedger = Account::where('code', Accounts::UTANG_USAHA)->firstOrFail()->balance();
-        $this->assertGreaterThan(0, $openPayables);
-        $this->assertEqualsWithDelta($openPayables, $payableLedger, 1.0, 'Total sisa utang PO != saldo akun 2-1100');
+        $this->assertGreaterThan(0, $openPayables + $obPayables);
+        $this->assertEqualsWithDelta($openPayables + $obPayables, $payableLedger, 1.0, 'Total sisa utang PO + Utang Awal != saldo akun 2-1100');
 
-        // 5. Bukti fitur batch write-off, retur batch eksplisit, payment_reference, dan void bulan berjalan
+        // 5. Bukti fitur Saldo Awal, batch write-off Kabel & Non-Kabel, retur 3 metode, karantina, template jurnal, payment_reference, dan void
+        $this->assertGreaterThanOrEqual(1, \App\Models\OpeningBalanceItem::where('status', 'locked')->count());
+        $this->assertGreaterThanOrEqual(1, Journal::where('source_type', 'opening_balance')->count());
+        $this->assertGreaterThanOrEqual(1, Journal::whereNotNull('template_type')->count());
         $this->assertGreaterThanOrEqual(1, ProductBatch::where('status', 'written_off')->count());
-        $this->assertGreaterThanOrEqual(1, ProductBatch::where('status', 'active')->whereNotNull('written_off_at')->count());
+        $this->assertGreaterThanOrEqual(1, ProductBatch::where('quarantined_qty', '>', 0)->count());
         $this->assertGreaterThanOrEqual(2, StockMovement::where('type', 'write_off')->count());
         $this->assertGreaterThanOrEqual(1, StockMovement::where('type', 'purchase_return')->whereNotNull('product_batch_id')->count());
         $this->assertGreaterThan(0, Account::where('code', Accounts::BEBAN_WRITEOFF)->firstOrFail()->balance());
+
+        // 5b. Keseimbangan Neraca pada mode Bulanan (Okt, Nov, Des 2026) & Tahunan (2026)
+        foreach (['2026-10-31', '2026-11-30', '2026-12-31'] as $asOfDate) {
+            $bsM = $reports->balanceSheet($asOfDate, 'monthly');
+            $this->assertTrue($bsM['balanced'], "Neraca bulanan {$asOfDate} tidak seimbang");
+            $this->assertEqualsWithDelta($bsM['total_assets'], $bsM['total_liabilities'] + $bsM['total_equity'], 0.001);
+        }
+        $bsY = $reports->balanceSheet('2026-12-31', 'yearly');
+        $this->assertTrue($bsY['balanced'], 'Neraca tahunan 2026 tidak seimbang');
+        $this->assertEqualsWithDelta($bsY['total_assets'], $bsY['total_liabilities'] + $bsY['total_equity'], 0.001);
 
         $this->assertGreaterThanOrEqual(
             1,

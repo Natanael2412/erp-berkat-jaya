@@ -17,13 +17,21 @@ class ProductBatch extends Model
         'written_off' => 'Write-off',
     ];
 
+    public const SOURCE_TYPES = [
+        'goods_receipt' => 'Penerimaan PO',
+        'opening_balance' => 'Saldo Awal',
+        'adjustment' => 'Penyesuaian',
+    ];
+
     protected $fillable = [
         'product_id',
+        'source_type',
         'goods_receipt_id',
         'purchase_order_item_id',
         'batch_sku',
         'initial_qty',
         'remaining_qty',
+        'quarantined_qty',
         'unit_cost',
         'received_date',
         'status',
@@ -35,10 +43,21 @@ class ProductBatch extends Model
     protected $casts = [
         'initial_qty' => 'integer',
         'remaining_qty' => 'integer',
+        'quarantined_qty' => 'integer',
         'unit_cost' => 'decimal:4',
         'received_date' => \App\Casts\DateOnly::class,
         'written_off_at' => 'datetime',
     ];
+
+    public function getAvailableQtyAttribute(): int
+    {
+        return max(0, (int) $this->remaining_qty - (int) $this->quarantined_qty);
+    }
+
+    public function sourceTypeLabel(): string
+    {
+        return self::SOURCE_TYPES[$this->source_type] ?? (string) $this->source_type;
+    }
 
     public function product()
     {

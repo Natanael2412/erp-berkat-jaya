@@ -1,10 +1,11 @@
 <x-app-layout>
     <x-slot name="header">
         <h2 class="page-title">Buku Utang Supplier</h2>
-        <p class="page-subtitle">Daftar sisa utang Purchase Order per supplier dan rekonsiliasi saldo Utang Usaha (2-1100).</p>
+        <p class="page-subtitle">Daftar sisa utang Purchase Order &amp; Utang Saldo Awal per supplier beserta rekonsiliasi saldo Utang Usaha (2-1100).</p>
     </x-slot>
 
     <x-slot name="actions">
+        <a href="{{ request()->fullUrlWithQuery(['export' => 'pdf']) }}" class="btn btn-secondary btn-sm no-print">Export PDF</a>
         <a href="{{ request()->fullUrlWithQuery(['export' => 'csv']) }}" class="btn btn-secondary btn-sm no-print">Export CSV</a>
         <button type="button" onclick="window.print()" class="btn btn-dark btn-sm no-print">Cetak</button>
     </x-slot>
@@ -16,9 +17,9 @@
 
     <div class="mb-6 grid grid-cols-1 md:grid-cols-4 gap-4">
         <div class="kpi">
-            <div class="kpi-label">Total Utang Diakui (PO Terbuka)</div>
+            <div class="kpi-label">Total Utang Diakui</div>
             <div class="kpi-value">{{ rp($totalPayable) }}</div>
-            <div class="kpi-foot">dari PO yang belum lunas</div>
+            <div class="kpi-foot">PO terbuka + Utang Saldo Awal</div>
         </div>
         <div class="kpi">
             <div class="kpi-label">Sudah Dibayar</div>
@@ -26,9 +27,9 @@
             <div class="kpi-foot">cicilan / pembayaran parsial</div>
         </div>
         <div class="kpi">
-            <div class="kpi-label">Total Sisa Utang PO</div>
+            <div class="kpi-label">Total Sisa Utang</div>
             <div class="kpi-value text-orange-600">{{ rp($totalOutstanding) }}</div>
-            <div class="kpi-foot">{{ $suppliers->count() }} supplier memiliki tagihan</div>
+            <div class="kpi-foot">{{ $suppliers->count() }} supplier PO · {{ ($openingPayables ?? collect())->count() }} utang awal</div>
         </div>
         <div class="kpi {{ $reconciled ? 'border-emerald-200 bg-emerald-50/30' : 'border-red-200 bg-red-50/30' }}">
             <div class="kpi-label">Saldo Akun 2-1100 (Buku Besar)</div>
@@ -44,6 +45,44 @@
     </div>
 
     <div class="space-y-6">
+        @if(($openingPayables ?? collect())->isNotEmpty())
+            <div class="card">
+                <div class="card-header bg-teal-50/50">
+                    <div>
+                        <h3 class="card-title">Sisa Utang Usaha Saldo Awal</h3>
+                        <p class="text-xs text-slate-500">Utang lama sebelum cut-off sistem yang belum lunas.</p>
+                    </div>
+                    <a href="{{ route('opening-balances.index') }}" class="btn btn-secondary btn-sm no-print">Kelola Pelunasan</a>
+                </div>
+                <div class="table-wrap">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>Supplier</th>
+                                <th>No. Nota Lama</th>
+                                <th>Jatuh Tempo</th>
+                                <th class="text-right">Nominal Awal</th>
+                                <th class="text-right">Sudah Dibayar</th>
+                                <th class="text-right">Sisa Utang</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($openingPayables as $ob)
+                                <tr>
+                                    <td class="font-bold">{{ $ob->supplier?->name ?? '-' }}</td>
+                                    <td class="font-mono text-xs text-teal-700">{{ $ob->reference_number ?: 'SALDO-AWAL' }}</td>
+                                    <td>{{ $ob->due_date ? $ob->due_date->format('d/m/Y') : '—' }}</td>
+                                    <td class="num">{{ rp($ob->amount) }}</td>
+                                    <td class="num text-emerald-700">{{ rp($ob->paid_amount) }}</td>
+                                    <td class="num font-bold text-orange-600">{{ rp($ob->remainingAmount()) }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        @endif
+
         @forelse($suppliers as $group)
             <div class="card">
                 <div class="card-header bg-slate-50 flex-wrap">
@@ -98,12 +137,13 @@
                 </div>
             </div>
         @empty
-            <div class="card">
-                <div class="card-body py-12 text-center text-slate-500">
-                    Tidak ada utang supplier yang belum lunas saat ini.
+            @if(($openingPayables ?? collect())->isEmpty())
+                <div class="card">
+                    <div class="card-body py-12 text-center text-slate-500">
+                        Tidak ada utang supplier yang belum lunas saat ini.
+                    </div>
                 </div>
-            </div>
+            @endif
         @endforelse
     </div>
 </x-app-layout>
-

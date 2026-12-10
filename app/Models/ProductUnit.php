@@ -6,11 +6,19 @@ use Illuminate\Database\Eloquent\Model;
 
 class ProductUnit extends Model
 {
-    protected $fillable = ['product_id', 'unit_id', 'conversion_factor', 'selling_price', 'is_active'];
+    protected $fillable = [
+        'product_id',
+        'unit_id',
+        'conversion_factor',
+        'selling_price',
+        'is_default_purchase',
+        'is_active',
+    ];
 
     protected $casts = [
         'conversion_factor' => 'decimal:4',
         'selling_price' => 'decimal:2',
+        'is_default_purchase' => 'boolean',
         'is_active' => 'boolean',
     ];
 

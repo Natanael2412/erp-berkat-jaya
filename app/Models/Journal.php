@@ -9,10 +9,18 @@ use Illuminate\Database\Eloquent\Model;
  */
 class Journal extends Model
 {
+    public const TEMPLATE_TYPES = [
+        'expense' => 'Beban Operasional',
+        'transfer' => 'Transfer Kas/Bank',
+        'capital' => 'Setoran Modal',
+        'drawing' => 'Prive Pemilik',
+    ];
+
     protected $fillable = [
         'journal_number',
         'journal_date',
         'description',
+        'template_type',
         'source_type',
         'source_id',
         'reversal_of_id',

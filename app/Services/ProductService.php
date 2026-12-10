@@ -7,6 +7,7 @@ use App\Models\ProductBatch;
 use App\Models\ProductUnit;
 use App\Models\StockMovement;
 use App\Support\Accounts;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -18,8 +19,8 @@ class ProductService
     ) {}
 
     /**
-     * Buat produk + satuan + (opsional) saldo awal stok.
-     * Saldo awal dijurnal: Persediaan (D) / Modal Pemilik (K).
+     * Buat produk + satuan (termasuk penandaan default purchase) + (opsional) saldo awal stok.
+     * Semua produk (Kabel & Non-Kabel) memakai Unified product_batches.
      */
     public function create(array $data): Product
     {
@@ -32,18 +33,33 @@ class ProductService
                 'is_active' => true,
             ]);
 
+            $hasDefaultSecondary = false;
+            foreach ($data['units'] ?? [] as $row) {
+                if (! empty($row['is_default_purchase'])) {
+                    $hasDefaultSecondary = true;
+                    break;
+                }
+            }
+
             $product->units()->create([
                 'unit_id' => $data['base_unit_id'],
                 'conversion_factor' => 1,
                 'selling_price' => $data['base_selling_price'],
+                'is_default_purchase' => ! $hasDefaultSecondary && (bool) ($data['base_is_default_purchase'] ?? false),
                 'is_active' => true,
             ]);
 
+            $assignedDefault = false;
             foreach ($data['units'] ?? [] as $row) {
+                $isDefault = ! $assignedDefault && ! empty($row['is_default_purchase']);
+                if ($isDefault) {
+                    $assignedDefault = true;
+                }
                 $product->units()->create([
                     'unit_id' => $row['unit_id'],
                     'conversion_factor' => $row['conversion_factor'],
                     'selling_price' => $row['selling_price'],
+                    'is_default_purchase' => $isDefault,
                     'is_active' => true,
                 ]);
             }
@@ -61,18 +77,20 @@ class ProductService
                     $remaining = $openingQty;
                     while ($remaining > 0) {
                         $chunk = min($rollCapacity, $remaining);
-                        $this->inventory->createRollBatch($product, $chunk, $cost, 'opening', $product, $date);
+                        $this->inventory->createBatch($product, $chunk, $cost, 'opening', $product, $date, 'opening_balance');
                         $remaining -= $chunk;
                     }
                 } else {
-                    $this->inventory->stockIn($product, $openingQty, $cost, 'opening', $product, $date);
+                    $this->inventory->createBatch($product, $openingQty, $cost, 'opening', $product, $date, 'opening_balance');
                 }
 
                 $value = round($openingQty * $cost, 2);
-                $this->journal->post($date, "Saldo awal persediaan {$product->sku} - {$product->name}", [
-                    ['account' => Accounts::PERSEDIAAN, 'debit' => $value],
-                    ['account' => Accounts::MODAL, 'credit' => $value],
-                ], $product);
+                if ($value > 0) {
+                    $this->journal->post($date, "Saldo awal persediaan {$product->sku} - {$product->name}", [
+                        ['account' => Accounts::PERSEDIAAN, 'debit' => $value],
+                        ['account' => Accounts::MODAL, 'credit' => $value],
+                    ], $product);
+                }
             }
 
             return $product;
@@ -80,8 +98,7 @@ class ProductService
     }
 
     /**
-     * Update data produk. Satuan dasar tidak bisa diubah (stok dinyatakan dalam satuan dasar).
-     * Satuan yang dihapus dari form dinonaktifkan, bukan dihapus, agar histori transaksi utuh.
+     * Update data produk & satuan. Memastikan maksimal 1 satuan aktif bertanda is_default_purchase.
      */
     public function update(Product $product, array $data): Product
     {
@@ -93,18 +110,34 @@ class ProductService
                 'is_active' => (bool) ($data['is_active'] ?? false),
             ]);
 
+            $hasDefaultSecondary = false;
+            foreach ($data['units'] ?? [] as $row) {
+                if (! empty($row['is_default_purchase'])) {
+                    $hasDefaultSecondary = true;
+                    break;
+                }
+            }
+
             $product->units()->where('unit_id', $product->base_unit_id)->update([
                 'selling_price' => $data['base_selling_price'],
+                'is_default_purchase' => ! $hasDefaultSecondary && (bool) ($data['base_is_default_purchase'] ?? false),
                 'is_active' => true,
             ]);
 
             $keptIds = [];
+            $assignedDefault = false;
             foreach ($data['units'] ?? [] as $row) {
+                $isDefault = ! $assignedDefault && ! empty($row['is_default_purchase']);
+                if ($isDefault) {
+                    $assignedDefault = true;
+                }
+
                 /** @var ProductUnit $unit */
                 $unit = $product->units()->firstOrNew(['unit_id' => $row['unit_id']]);
                 $unit->fill([
                     'conversion_factor' => $row['conversion_factor'],
                     'selling_price' => $row['selling_price'],
+                    'is_default_purchase' => $isDefault,
                     'is_active' => true,
                 ])->save();
                 $keptIds[] = $unit->id;
@@ -113,17 +146,21 @@ class ProductService
             $product->units()
                 ->where('unit_id', '!=', $product->base_unit_id)
                 ->whereNotIn('id', $keptIds)
-                ->update(['is_active' => false]);
+                ->update([
+                    'is_active' => false,
+                    'is_default_purchase' => false,
+                ]);
 
             return $product;
         });
     }
 
     /**
-     * Write-off stok rol fisik (rusak, cacat, hilang, atau susut).
-     * Mengeluarkan stok pada HPP Moving Average dan menjurnal Beban Write-off (D) / Persediaan (K).
+     * Write-off batch spesifik (khususnya rol fisik kabel).
+     * Jika $qty null, otomatis menolkan seluruh available_qty rol (melewati quarantined_qty).
+     * Mencatat mutasi write_off dan menjurnal Beban Write-off (5-1300) / Persediaan (1-1300).
      */
-    public function writeOffBatch(ProductBatch $batch, int $qty, string $reason, ?string $date = null): StockMovement
+    public function writeOffBatch(ProductBatch $batch, ?int $qty = null, string $reason = '', ?string $date = null): StockMovement
     {
         return DB::transaction(function () use ($batch, $qty, $reason, $date) {
             $products = $this->inventory->lockProducts([$batch->product_id]);
@@ -136,18 +173,22 @@ class ProductService
             if ($reason === '') {
                 throw ValidationException::withMessages(['reason' => 'Alasan write-off wajib diisi.']);
             }
-            if ($batch->status !== 'active' || $batch->remaining_qty <= 0) {
+
+            $available = $batch->available_qty;
+            if ($batch->status !== 'active' || $available <= 0) {
                 throw ValidationException::withMessages([
-                    'batch' => "Batch {$batch->batch_sku} sudah tidak aktif atau habis.",
-                ]);
-            }
-            if ($qty <= 0 || $qty > $batch->remaining_qty) {
-                throw ValidationException::withMessages([
-                    'qty' => "Kuantitas write-off ({$qty}) tidak valid atau melebihi sisa batch {$batch->batch_sku} ({$batch->remaining_qty}).",
+                    'batch' => "Batch {$batch->batch_sku} tidak memiliki stok tersedia untuk di-write-off (sisa tersedia: {$available}, karantina: {$batch->quarantined_qty}).",
                 ]);
             }
 
-            $batch->remaining_qty -= $qty;
+            $qtyToCut = $qty ?? $available;
+            if ($qtyToCut <= 0 || $qtyToCut > $available) {
+                throw ValidationException::withMessages([
+                    'qty' => "Kuantitas write-off ({$qtyToCut}) melebihi stok tersedia pada batch {$batch->batch_sku} ({$available} {$product->baseUnit?->name}). Stok karantina tidak boleh di-write-off.",
+                ]);
+            }
+
+            $batch->remaining_qty -= $qtyToCut;
             $batch->written_off_at = now();
             $batch->written_off_by = auth()->id();
             $batch->write_off_reason = $reason;
@@ -155,7 +196,8 @@ class ProductService
             $batch->save();
 
             $txDate = $date ?? now()->toDateString();
-            $hpp = $this->inventory->stockOutAtAverage($product, $qty, 'write_off', $batch, $txDate, $batch->id);
+            $unitCost = (float) $batch->unit_cost;
+            $residual = $this->inventory->stockOutAtCost($product, $qtyToCut, $unitCost, 'write_off', $batch, $txDate, $batch->id, $reason);
 
             $movement = StockMovement::where('product_id', $product->id)
                 ->where('product_batch_id', $batch->id)
@@ -163,16 +205,108 @@ class ProductService
                 ->latest('id')
                 ->firstOrFail();
 
-            $lossValue = round($qty * $hpp, 2);
+            $lossValue = round(($qtyToCut * $unitCost) + $residual, 2);
             if ($lossValue > 0) {
                 $unitName = $product->baseUnit?->name ?? 'Unit';
-                $this->journal->post($txDate, "Write-off batch {$batch->batch_sku} ({$qty} {$unitName}): {$reason}", [
+                $this->journal->post($txDate, "Write-off batch {$batch->batch_sku} ({$qtyToCut} {$unitName}): {$reason}", [
                     ['account' => Accounts::BEBAN_WRITEOFF, 'debit' => $lossValue],
                     ['account' => Accounts::PERSEDIAAN, 'credit' => $lossValue],
                 ], $batch);
             }
 
             return $movement;
+        });
+    }
+
+    /**
+     * Write-off produk Non-Kabel secara Auto-FIFO dari batch aktif tertua.
+     * Hanya memotong available_qty tiap batch (melewati quarantined_qty), mencatat 1 stock_movements per batch,
+     * dan menghasilkan 1 jurnal konsolidasi Dr. 5-1300 / Cr. 1-1300.
+     *
+     * @return Collection<int, StockMovement>
+     */
+    public function writeOffProductFifo(Product $product, int $qty, string $reason, ?string $date = null): Collection
+    {
+        return DB::transaction(function () use ($product, $qty, $reason, $date) {
+            $reason = trim($reason);
+            if ($reason === '') {
+                throw ValidationException::withMessages(['reason' => 'Alasan write-off wajib diisi.']);
+            }
+            if ($qty <= 0) {
+                throw ValidationException::withMessages(['qty' => 'Kuantitas write-off harus lebih dari 0.']);
+            }
+
+            $products = $this->inventory->lockProducts([$product->id]);
+            $product = $products[$product->id];
+            $product->loadMissing('baseUnit');
+
+            $batches = ProductBatch::where('product_id', $product->id)
+                ->where('status', 'active')
+                ->whereRaw('remaining_qty - quarantined_qty > 0')
+                ->orderBy('received_date', 'asc')
+                ->orderBy('id', 'asc')
+                ->lockForUpdate()
+                ->get();
+
+            $totalAvailable = (int) $batches->sum(fn (ProductBatch $b) => $b->available_qty);
+            if ($qty > $totalAvailable) {
+                throw ValidationException::withMessages([
+                    'qty' => "Kuantitas write-off ({$qty}) melebihi total stok tersedia {$product->name} ({$totalAvailable} {$product->baseUnit?->name}, tidak termasuk stok karantina).",
+                ]);
+            }
+
+            $txDate = $date ?? now()->toDateString();
+            $remainingToCut = $qty;
+            $totalLossRaw = 0.0;
+            $residual = 0.0;
+            $movements = collect();
+
+            foreach ($batches as $batch) {
+                if ($remainingToCut <= 0) {
+                    break;
+                }
+
+                $available = $batch->available_qty;
+                if ($available <= 0) {
+                    continue;
+                }
+
+                $cut = min($remainingToCut, $available);
+                $batch->remaining_qty -= $cut;
+                $batch->written_off_at = now();
+                $batch->written_off_by = auth()->id();
+                $batch->write_off_reason = $reason;
+                if ($batch->remaining_qty <= 0) {
+                    $batch->status = 'written_off';
+                }
+                $batch->save();
+
+                $unitCost = (float) $batch->unit_cost;
+                $residual += $this->inventory->stockOutAtCost($product, $cut, $unitCost, 'write_off', $batch, $txDate, $batch->id, $reason);
+
+                $movement = StockMovement::where('product_id', $product->id)
+                    ->where('product_batch_id', $batch->id)
+                    ->where('type', 'write_off')
+                    ->latest('id')
+                    ->first();
+                if ($movement) {
+                    $movements->push($movement);
+                }
+
+                $totalLossRaw += $cut * $unitCost;
+                $remainingToCut -= $cut;
+            }
+
+            $lossValue = round($totalLossRaw + $residual, 2);
+            if ($lossValue > 0) {
+                $unitName = $product->baseUnit?->name ?? 'Unit';
+                $this->journal->post($txDate, "Write-off FIFO {$product->sku} - {$product->name} ({$qty} {$unitName}): {$reason}", [
+                    ['account' => Accounts::BEBAN_WRITEOFF, 'debit' => $lossValue],
+                    ['account' => Accounts::PERSEDIAAN, 'credit' => $lossValue],
+                ], $product);
+            }
+
+            return $movements;
         });
     }
 }

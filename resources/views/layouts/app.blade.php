@@ -55,6 +55,7 @@
 
             @if ($user->isOwner())
                 <div class="side-group">Akuntansi</div>
+                <x-side-link :href="route('opening-balances.index')" :active="$is('opening-balances.*')" icon="wallet">Saldo Awal</x-side-link>
                 <x-side-link :href="route('accounts.index')" :active="$is('accounts.*')" icon="coa">Bagan Akun (COA)</x-side-link>
                 <x-side-link :href="route('reports.journals')" :active="$is('reports.journals', 'journals.*')" icon="book">Jurnal Umum</x-side-link>
                 <x-side-link :href="route('reports.ledger')" :active="$is('reports.ledger')" icon="ledger">Buku Besar</x-side-link>

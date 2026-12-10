@@ -5,10 +5,15 @@ namespace App\Http\Controllers;
 use App\Models\Account;
 use App\Models\Journal;
 use App\Models\JournalLine;
+use App\Models\OpeningBalanceItem;
 use App\Models\PurchaseOrder;
 use App\Services\ReportService;
 use App\Support\Accounts;
+use Dompdf\Dompdf;
+use Dompdf\Options;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportController extends Controller
@@ -18,7 +23,8 @@ class ReportController extends Controller
     /** Jurnal Umum: semua jurnal beserta barisnya, untuk membuktikan setiap entri seimbang. */
     public function journals(Request $request)
     {
-        [$from, $to] = $this->period($request);
+        $period = $this->resolvePeriod($request);
+        [$from, $to] = [$period['start_date'], $period['end_date']];
 
         $base = Journal::whereBetween('journal_date', [$from, $to])
             ->when($request->q, fn ($q, $s) => $q->where(fn ($w) => $w->where('journal_number', 'like', "%{$s}%")->orWhere('description', 'like', "%{$s}%")));
@@ -30,7 +36,7 @@ class ReportController extends Controller
 
             $rows = [];
             foreach ($all as $journal) {
-                $jDate = \Carbon\Carbon::parse($journal->journal_date)->format('Y-m-d');
+                $jDate = Carbon::parse($journal->journal_date)->format('Y-m-d');
                 foreach ($journal->lines as $line) {
                     $rows[] = [
                         $jDate,
@@ -52,30 +58,49 @@ class ReportController extends Controller
             );
         }
 
+        $totals = JournalLine::whereIn('journal_id', (clone $base)->select('id'))
+            ->selectRaw('COALESCE(SUM(debit),0) d, COALESCE(SUM(credit),0) c')->first();
+        $totalDebit = round((float) $totals->d, 2);
+        $totalCredit = round((float) $totals->c, 2);
+
+        if ($request->query('export') === 'pdf') {
+            $all = (clone $base)->with(['lines.account', 'reversalOf'])
+                ->orderBy('journal_date')->orderBy('id')
+                ->get();
+
+            return $this->pdfDownload("jurnal-umum-{$from}-sd-{$to}.pdf", 'reports.pdf.journals', [
+                'journals' => $all,
+                'from' => $from,
+                'to' => $to,
+                'period' => $period,
+                'totalDebit' => $totalDebit,
+                'totalCredit' => $totalCredit,
+            ]);
+        }
+
         $journals = (clone $base)->with(['lines.account', 'reversalOf'])
             ->orderBy('journal_date')->orderBy('id')
             ->paginate(30)->withQueryString();
-
-        $totals = JournalLine::whereIn('journal_id', (clone $base)->select('id'))
-            ->selectRaw('COALESCE(SUM(debit),0) d, COALESCE(SUM(credit),0) c')->first();
 
         return view('reports.journals', [
             'journals' => $journals,
             'from' => $from,
             'to' => $to,
-            'totalDebit' => round((float) $totals->d, 2),
-            'totalCredit' => round((float) $totals->c, 2),
+            'period' => $period,
+            'totalDebit' => $totalDebit,
+            'totalCredit' => $totalCredit,
         ]);
     }
 
-    /** Buku Besar per akun dengan saldo awal dan saldo berjalan. */
+    /** Buku Besar per akun dengan saldo awal (< start_date) dan saldo berjalan. */
     public function ledger(Request $request)
     {
-        [$from, $to] = $this->period($request);
+        $period = $this->resolvePeriod($request);
+        [$from, $to] = [$period['start_date'], $period['end_date']];
         $accounts = Account::orderBy('code')->get();
         $account = $accounts->firstWhere('id', (int) $request->account_id) ?? $accounts->first();
 
-        $opening = $account->balance(\Carbon\Carbon::parse($from)->subDay()->toDateString());
+        $opening = $account->balance(Carbon::parse($from)->subDay()->toDateString());
 
         $lines = JournalLine::with('journal')
             ->where('account_id', $account->id)
@@ -106,7 +131,7 @@ class ReportController extends Controller
             ]];
             foreach ($lines as $line) {
                 $rows[] = [
-                    \Carbon\Carbon::parse($line->journal->journal_date)->format('Y-m-d'),
+                    Carbon::parse($line->journal->journal_date)->format('Y-m-d'),
                     $line->journal->journal_number,
                     $line->journal->description,
                     number_format((float) $line->debit, 2, '.', ''),
@@ -130,22 +155,30 @@ class ReportController extends Controller
             );
         }
 
-        return view('reports.ledger', [
+        $viewData = [
             'accounts' => $accounts,
             'account' => $account,
             'from' => $from,
             'to' => $to,
+            'period' => $period,
             'opening' => $opening,
             'lines' => $lines,
             'closing' => $running,
             'totalDebit' => $totalDebit,
             'totalCredit' => $totalCredit,
-        ]);
+        ];
+
+        if ($request->query('export') === 'pdf') {
+            return $this->pdfDownload("buku-besar-{$account->code}-{$from}-sd-{$to}.pdf", 'reports.pdf.ledger', $viewData);
+        }
+
+        return view('reports.ledger', $viewData);
     }
 
     public function trialBalance(Request $request)
     {
-        $asOf = $request->date('as_of')?->toDateString() ?? today()->toDateString();
+        $period = $this->resolvePeriod($request, true);
+        $asOf = $period['end_date'];
         $tb = $this->reports->trialBalance($asOf);
 
         if ($request->query('export') === 'csv') {
@@ -169,12 +202,19 @@ class ReportController extends Controller
             );
         }
 
-        return view('reports.trial-balance', ['asOf' => $asOf] + $tb);
+        $viewData = ['asOf' => $asOf, 'period' => $period] + $tb;
+
+        if ($request->query('export') === 'pdf') {
+            return $this->pdfDownload("neraca-saldo-{$asOf}.pdf", 'reports.pdf.trial-balance', $viewData);
+        }
+
+        return view('reports.trial-balance', $viewData);
     }
 
     public function incomeStatement(Request $request)
     {
-        [$from, $to] = $this->period($request);
+        $period = $this->resolvePeriod($request);
+        [$from, $to] = [$period['start_date'], $period['end_date']];
         $is = $this->reports->incomeStatement($from, $to);
 
         if ($request->query('export') === 'csv') {
@@ -198,13 +238,20 @@ class ReportController extends Controller
             );
         }
 
-        return view('reports.income-statement', ['from' => $from, 'to' => $to] + $is);
+        $viewData = ['from' => $from, 'to' => $to, 'period' => $period] + $is;
+
+        if ($request->query('export') === 'pdf') {
+            return $this->pdfDownload("laba-rugi-{$from}-sd-{$to}.pdf", 'reports.pdf.income-statement', $viewData);
+        }
+
+        return view('reports.income-statement', $viewData);
     }
 
     public function balanceSheet(Request $request)
     {
-        $asOf = $request->date('as_of')?->toDateString() ?? today()->toDateString();
-        $bs = $this->reports->balanceSheet($asOf);
+        $period = $this->resolvePeriod($request, true);
+        $asOf = $period['end_date'];
+        $bs = $this->reports->balanceSheet($asOf, $period['mode']);
 
         if ($request->query('export') === 'csv') {
             $rows = [];
@@ -221,7 +268,15 @@ class ReportController extends Controller
             foreach ($bs['equity'] as $eq) {
                 $rows[] = ['Ekuitas', $eq->account->code, $eq->account->name, number_format((float) $eq->signed, 2, '.', '')];
             }
-            $rows[] = ['Ekuitas', '', 'Laba/(Rugi) Berjalan', number_format((float) $bs['current_earnings'], 2, '.', '')];
+            if (abs((float) $bs['retained_earnings']) >= 0.01) {
+                $rows[] = ['Ekuitas', Accounts::LABA_DITAHAN, 'Laba Ditahan', number_format((float) $bs['retained_earnings'], 2, '.', '')];
+            }
+            if ($bs['mode'] === 'yearly') {
+                $rows[] = ['Ekuitas', '', 'Laba Rugi Tahun Berjalan', number_format((float) $bs['ytd_earnings'], 2, '.', '')];
+            } else {
+                $rows[] = ['Ekuitas', '', 'Laba Rugi Tahun Berjalan (YTD s.d. akhir bulan sebelumnya)', number_format((float) $bs['ytd_prior_earnings'], 2, '.', '')];
+                $rows[] = ['Ekuitas', '', 'Laba Rugi Bulan Berjalan', number_format((float) $bs['current_month_earnings'], 2, '.', '')];
+            }
             $rows[] = ['Ekuitas', '', 'Total Ekuitas', number_format((float) $bs['total_equity'], 2, '.', '')];
             $rows[] = ['Ringkasan', '', 'Total Kewajiban & Ekuitas', number_format((float) ($bs['total_liabilities'] + $bs['total_equity']), 2, '.', '')];
 
@@ -232,10 +287,16 @@ class ReportController extends Controller
             );
         }
 
-        return view('reports.balance-sheet', ['asOf' => $asOf] + $bs);
+        $viewData = ['asOf' => $asOf, 'period' => $period] + $bs;
+
+        if ($request->query('export') === 'pdf') {
+            return $this->pdfDownload("neraca-{$asOf}.pdf", 'reports.pdf.balance-sheet', $viewData);
+        }
+
+        return view('reports.balance-sheet', $viewData);
     }
 
-    /** Buku Utang Supplier: daftar PO yang masih memiliki sisa utang + rekonsiliasi akun 2-1100. */
+    /** Buku Utang Supplier: daftar PO terbuka + sisa Utang Awal terkunci + rekonsiliasi akun 2-1100. */
     public function payables(Request $request)
     {
         $openPos = PurchaseOrder::with(['supplier', ...PurchaseOrder::SUMMARY_RELATIONS])
@@ -259,13 +320,37 @@ class ReportController extends Controller
             ];
         })->sortByDesc('outstanding_total')->values();
 
-        $totalPayable = round($suppliers->sum('payable_total'), 2);
-        $totalPaid = round($suppliers->sum('paid_total'), 2);
-        $totalOutstanding = round($suppliers->sum('outstanding_total'), 2);
+        $openingPayables = OpeningBalanceItem::with('supplier')
+            ->where('status', 'locked')
+            ->where('item_type', 'payable')
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (OpeningBalanceItem $ob) => $ob->remainingAmount() > 0.005)
+            ->values();
+
+        $obPayableTotal = round((float) $openingPayables->sum('amount'), 2);
+        $obPaidTotal = round((float) $openingPayables->sum('paid_amount'), 2);
+        $obOutstandingTotal = round($openingPayables->sum(fn (OpeningBalanceItem $ob) => $ob->remainingAmount()), 2);
+
+        $totalPayable = round($suppliers->sum('payable_total') + $obPayableTotal, 2);
+        $totalPaid = round($suppliers->sum('paid_total') + $obPaidTotal, 2);
+        $totalOutstanding = round($suppliers->sum('outstanding_total') + $obOutstandingTotal, 2);
         $ledgerPayableBalance = round(Account::where('code', Accounts::UTANG_USAHA)->first()?->balance() ?? 0.0, 2);
 
         if ($request->query('export') === 'csv') {
             $rows = [];
+            foreach ($openingPayables as $ob) {
+                $rows[] = [
+                    $ob->supplier?->code ?? '-',
+                    $ob->supplier?->name ?? 'Utang Saldo Awal',
+                    $ob->reference_number ?: 'SALDO-AWAL',
+                    $ob->cutoff_date->format('Y-m-d'),
+                    'Utang Saldo Awal',
+                    number_format((float) $ob->amount, 2, '.', ''),
+                    number_format((float) $ob->paid_amount, 2, '.', ''),
+                    number_format($ob->remainingAmount(), 2, '.', ''),
+                ];
+            }
             foreach ($suppliers as $group) {
                 foreach ($group->orders as $po) {
                     $rows[] = [
@@ -282,7 +367,7 @@ class ReportController extends Controller
             }
             $rows[] = [
                 '',
-                'TOTAL SISA UTANG PO',
+                'TOTAL SISA UTANG SUPPLIER (PO + SALDO AWAL)',
                 '',
                 '',
                 '',
@@ -303,27 +388,111 @@ class ReportController extends Controller
 
             return $this->csvDownload(
                 'buku-utang-supplier-' . today()->toDateString() . '.csv',
-                ['Kode Supplier', 'Nama Supplier', 'No. PO', 'Tanggal PO', 'Status PO', 'Utang Diakui', 'Sudah Dibayar', 'Sisa Utang'],
+                ['Kode Supplier', 'Nama Supplier', 'No. PO / Ref', 'Tanggal', 'Status', 'Utang Diakui', 'Sudah Dibayar', 'Sisa Utang'],
                 $rows,
             );
         }
 
-        return view('reports.payables', [
+        $viewData = [
             'suppliers' => $suppliers,
+            'openingPayables' => $openingPayables,
             'totalPayable' => $totalPayable,
             'totalPaid' => $totalPaid,
             'totalOutstanding' => $totalOutstanding,
             'ledgerPayableBalance' => $ledgerPayableBalance,
-        ]);
+        ];
+
+        if ($request->query('export') === 'pdf') {
+            return $this->pdfDownload('buku-utang-supplier-' . today()->toDateString() . '.pdf', 'reports.pdf.payables', $viewData);
+        }
+
+        return view('reports.payables', $viewData);
     }
 
-    /** @return array{0: string, 1: string} */
-    private function period(Request $request): array
+    /**
+     * Resolusi Mode Periode fleksibel: Bulanan, Tahunan, atau Rentang Kustom.
+     * Tetap mendukung parameter lama `from`, `to`, dan `as_of` tanpa `period_mode`.
+     *
+     * @return array{mode: string, month: int, year: int, start_date: string, end_date: string, label: string}
+     */
+    private function resolvePeriod(Request $request, bool $asOfStyle = false): array
     {
-        $from = $request->date('from')?->toDateString() ?? today()->startOfMonth()->toDateString();
-        $to = $request->date('to')?->toDateString() ?? today()->toDateString();
+        $requestedMode = $request->input('period_mode') ?: $request->input('mode');
+        $hasCustomRange = $request->filled('start_date') || $request->filled('end_date') || $request->filled('from') || $request->filled('to');
+        $hasAsOf = $request->filled('as_of');
 
-        return $from > $to ? [$to, $from] : [$from, $to];
+        if (! $requestedMode) {
+            if ($hasCustomRange || ($asOfStyle && $hasAsOf)) {
+                $mode = 'custom';
+            } else {
+                $mode = 'monthly';
+            }
+        } else {
+            $mode = in_array($requestedMode, ['monthly', 'yearly', 'custom'], true) ? $requestedMode : 'monthly';
+        }
+
+        $now = today();
+        $month = max(1, min(12, (int) ($request->input('month') ?: $now->month)));
+        $year = max(2000, min(2100, (int) ($request->input('year') ?: $now->year)));
+
+        if ($mode === 'monthly') {
+            $base = Carbon::create($year, $month, 1);
+            $start = $base->copy()->startOfMonth()->toDateString();
+            $end = $base->copy()->endOfMonth()->toDateString();
+            $label = 'Bulan ' . $base->translatedFormat('F Y');
+        } elseif ($mode === 'yearly') {
+            $start = "{$year}-01-01";
+            $end = "{$year}-12-31";
+            $label = "Tahun {$year}";
+        } else {
+            $endDate = $request->date('end_date')
+                ?? $request->date('to')
+                ?? ($asOfStyle ? $request->date('as_of') : null)
+                ?? $now;
+            $startDate = $request->date('start_date')
+                ?? $request->date('from')
+                ?? $endDate->copy()->startOfMonth();
+
+            $start = $startDate->toDateString();
+            $end = $endDate->toDateString();
+            if ($start > $end) {
+                [$start, $end] = [$end, $start];
+            }
+            $month = Carbon::parse($end)->month;
+            $year = Carbon::parse($end)->year;
+            $label = Carbon::parse($start)->translatedFormat('d F Y') . ' s/d ' . Carbon::parse($end)->translatedFormat('d F Y');
+        }
+
+        return [
+            'mode' => $mode,
+            'month' => $month,
+            'year' => $year,
+            'start_date' => $start,
+            'end_date' => $end,
+            'label' => $label,
+        ];
+    }
+
+    /**
+     * Render Blade HTML view ke file PDF A4 menggunakan Dompdf.
+     */
+    private function pdfDownload(string $filename, string $view, array $data): Response
+    {
+        $html = view($view, $data)->render();
+
+        $options = new Options;
+        $options->set('defaultFont', 'DejaVu Sans');
+        $options->set('isRemoteEnabled', false);
+
+        $dompdf = new Dompdf($options);
+        $dompdf->loadHtml($html, 'UTF-8');
+        $dompdf->setPaper('A4', 'portrait');
+        $dompdf->render();
+
+        return response($dompdf->output(), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+        ]);
     }
 
     /**

@@ -103,14 +103,17 @@ class AccountingIntegrityTest extends TestCase
         $this->assertEquals('completed', $po->fresh()->status);
         $this->assertEqualsWithDelta(600000, $this->bal(Accounts::UTANG_USAHA), 0.01);
 
-        // Jual 1 roll (50 m): HPP = 50 x 5500 = 275.000
+        // Jual 1 roll (50 m) berbasis Unified FIFO: mengambil rol tertua (saldo awal @ Rp 5.000/m) -> HPP = 50 x 5000 = 250.000
         $this->actingAs(User::where('role', 'cashier')->first());
         $sale = $this->service(SalesService::class)->checkout([['product_unit_id' => $roll->id, 'qty' => 1]], 'cash', 400000);
 
         $this->assertEqualsWithDelta(320000, $sale->total(), 0.01);
         $this->assertEqualsWithDelta(80000, $sale->change(), 0.01);
         $this->assertEqualsWithDelta(150, (float) $product->fresh()->current_stock, 0.0001);
-        $this->assertEqualsWithDelta(275000, $this->bal(Accounts::HPP), 0.01);
+        $this->assertEqualsWithDelta(250000, $this->bal(Accounts::HPP), 0.01);
+        // Sisa 1 rol @ 5.000 (250.000) + 2 rol @ 6.000 (600.000) = 850.000 / 150m = 5666.6667
+        $this->assertEqualsWithDelta(5666.6667, (float) $product->fresh()->current_hpp, 0.001);
+        $this->assertEqualsWithDelta(850000, $this->bal(Accounts::PERSEDIAAN), 0.01);
         $this->assertEqualsWithDelta(320000, $this->bal(Accounts::PENJUALAN), 0.01);
         $this->assertEqualsWithDelta(320000, $this->bal(Accounts::KAS), 0.01);
     }
@@ -176,7 +179,7 @@ class AccountingIntegrityTest extends TestCase
             route('products.edit', $product), route('units.index'), route('suppliers.index'), route('suppliers.create'),
             route('purchase-orders.index'), route('purchase-orders.create'), route('purchase-orders.show', $po),
             route('purchase-orders.return.form', $po), route('sales.index'), route('sales.show', $sale),
-            route('accounts.index'), route('journals.create'),
+            route('accounts.index'), route('opening-balances.index'), route('journals.create'),
             route('reports.journals'), route('reports.ledger'), route('reports.trial-balance'),
             route('reports.income-statement'), route('reports.balance-sheet'), route('reports.payables'),
             route('users.index'), route('users.create'),

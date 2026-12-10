@@ -16,30 +16,36 @@ class PosController extends Controller
     public function index()
     {
         $products = Product::where('is_active', true)
-            ->with(['activeUnits.unit', 'baseUnit', 'availableBatches'])
+            ->with(['activeUnits.unit', 'baseUnit', 'activeBatches', 'availableBatches'])
             ->orderBy('name')
             ->get()
-            ->map(function ($p) {
+            ->map(function (Product $p) {
                 $baseUnitId = $p->base_unit_id;
                 $baseProductUnit = $p->activeUnits->firstWhere('unit_id', $baseUnitId) ?? $p->activeUnits->first();
-                $hasRolls = $p->activeUnits->contains(fn ($u) => strtoupper($u->unit->code ?? '') === 'ROLL') && $p->availableBatches->isNotEmpty();
+                $hasRolls = $p->activeUnits->contains(fn ($u) => strtoupper($u->unit->code ?? '') === 'ROLL')
+                    && $p->availableBatches->isNotEmpty();
+                $availableStock = $p->availableStock();
 
                 return [
                     'id' => $p->id,
                     'sku' => $p->sku,
                     'name' => $p->name,
-                    'stock' => (int) round((float) $p->current_stock),
-                    'formatted_stock' => num($p->current_stock, 0),
+                    'stock' => $availableStock,
+                    'quarantined_stock' => $p->quarantinedStock(),
+                    'formatted_stock' => num($availableStock, 0),
                     'base_unit' => $p->baseUnit?->name ?? 'Pcs',
                     'base_unit_code' => $p->baseUnit?->code ?? 'PCS',
                     'base_allows_decimal' => false,
                     'has_rolls' => $hasRolls,
-                    'batches' => $p->availableBatches->map(fn ($b) => [
-                        'id' => $b->id,
-                        'batch_sku' => $b->batch_sku,
-                        'initial_qty' => (int) $b->initial_qty,
-                        'remaining_qty' => (int) $b->remaining_qty,
-                    ])->values(),
+                    // Hanya kirim daftar rol fisik untuk produk kabel agar Non-Kabel otomatis memakai Auto-FIFO
+                    'batches' => $hasRolls
+                        ? $p->availableBatches->map(fn ($b) => [
+                            'id' => $b->id,
+                            'batch_sku' => $b->batch_sku,
+                            'initial_qty' => (int) $b->initial_qty,
+                            'remaining_qty' => (int) $b->available_qty,
+                        ])->values()
+                        : collect(),
                     'default_unit_id' => $baseProductUnit?->id,
                     'default_price' => (float) ($baseProductUnit?->selling_price ?? 0),
                     'units' => $p->activeUnits->map(fn ($u) => [
@@ -69,7 +75,7 @@ class PosController extends Controller
     }
 
     /**
-     * Klien hanya mengirim product_unit_id + qty. Harga, HPP, dan total dihitung ulang di server.
+     * Klien hanya mengirim product_unit_id + qty. Harga, HPP FIFO, dan total dihitung ulang di server.
      */
     public function checkout(Request $request)
     {

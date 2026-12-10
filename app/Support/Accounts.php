@@ -11,6 +11,7 @@ final class Accounts
     public const KAS = '1-1100';
     public const BANK = '1-1200';
     public const PERSEDIAAN = '1-1300';
+    public const PIUTANG_USAHA = '1-1400';
     public const UTANG_USAHA = '2-1100';
     public const MODAL = '3-1100';
     public const PRIVE = '3-1200';
@@ -29,6 +30,7 @@ final class Accounts
             [self::KAS, 'Kas', 'asset', 'debit', true],
             [self::BANK, 'Bank', 'asset', 'debit', true],
             [self::PERSEDIAAN, 'Persediaan Barang Dagang', 'asset', 'debit', false],
+            [self::PIUTANG_USAHA, 'Piutang Usaha', 'asset', 'debit', false],
             [self::UTANG_USAHA, 'Utang Usaha', 'liability', 'credit', false],
             [self::MODAL, 'Modal Pemilik', 'equity', 'credit', false],
             [self::PRIVE, 'Prive', 'equity', 'debit', false],

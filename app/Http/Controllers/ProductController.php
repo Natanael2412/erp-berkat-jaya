@@ -15,7 +15,7 @@ class ProductController extends Controller
 
     public function index(Request $request)
     {
-        $products = Product::with(['baseUnit', 'units.unit', 'availableBatches'])
+        $products = Product::with(['baseUnit', 'units.unit', 'activeBatches.goodsReceipt'])
             ->when($request->q, fn ($q, $s) => $q->where(fn ($w) => $w->where('name', 'like', "%{$s}%")->orWhere('sku', 'like', "%{$s}%")))
             ->when($request->filter === 'low', fn ($q) => $q->whereColumn('current_stock', '<=', 'min_stock'))
             ->when($request->filter === 'inactive', fn ($q) => $q->where('is_active', false), fn ($q) => $q->where('is_active', true))
@@ -58,25 +58,49 @@ class ProductController extends Controller
         return view('products.show', compact('product', 'movements', 'from', 'to'));
     }
 
+    /** Write-off 1 batch spesifik (khususnya rol fisik kabel; default menolkan seluruh available_qty). */
     public function writeOffBatch(Request $request, Product $product, ProductBatch $batch)
     {
         abort_if($batch->product_id !== $product->id, 404);
 
+        $data = $request->validate([
+            'qty' => ['nullable', 'integer', 'gt:0'],
+            'reason' => ['required', 'string', 'max:255'],
+            'write_off_date' => ['nullable', 'date', 'before_or_equal:today'],
+        ]);
+
+        $qty = isset($data['qty']) ? (int) $data['qty'] : null;
+        $movement = $this->service->writeOffBatch(
+            $batch,
+            $qty,
+            $data['reason'],
+            $data['write_off_date'] ?? null,
+        );
+
+        $cut = (int) round((float) $movement->qty_out);
+
+        return redirect()->route('products.show', $product)
+            ->with('success', "Write-off batch {$batch->batch_sku} sebanyak {$cut} {$product->baseUnit?->name} berhasil dicatat.");
+    }
+
+    /** Write-off produk Non-Kabel secara Auto-FIFO dari batch tertua (melewati stok karantina). */
+    public function writeOffProduct(Request $request, Product $product)
+    {
         $data = $request->validate([
             'qty' => ['required', 'integer', 'gt:0'],
             'reason' => ['required', 'string', 'max:255'],
             'write_off_date' => ['nullable', 'date', 'before_or_equal:today'],
         ]);
 
-        $this->service->writeOffBatch(
-            $batch,
+        $this->service->writeOffProductFifo(
+            $product,
             (int) $data['qty'],
             $data['reason'],
             $data['write_off_date'] ?? null,
         );
 
         return redirect()->route('products.show', $product)
-            ->with('success', "Write-off batch {$batch->batch_sku} sebanyak {$data['qty']} {$product->baseUnit?->name} berhasil dicatat.");
+            ->with('success', "Write-off FIFO {$product->name} sebanyak {$data['qty']} {$product->baseUnit?->name} berhasil dicatat.");
     }
 
     public function edit(Product $product)
@@ -106,10 +130,12 @@ class ProductController extends Controller
             'name' => ['required', 'string', 'max:150'],
             'min_stock' => ['nullable', 'integer', 'min:0'],
             'base_selling_price' => ['required', 'numeric', 'min:0'],
+            'base_is_default_purchase' => ['nullable', 'boolean'],
             'units' => ['array'],
             'units.*.unit_id' => ['required', 'distinct', 'exists:units,id', Rule::notIn([$baseUnitId])],
             'units.*.conversion_factor' => ['required', 'integer', 'gt:1'],
             'units.*.selling_price' => ['required', 'numeric', 'min:0'],
+            'units.*.is_default_purchase' => ['nullable', 'boolean'],
         ];
 
         if (! $product) {

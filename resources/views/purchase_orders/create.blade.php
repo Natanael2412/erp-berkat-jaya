@@ -3,7 +3,7 @@
         <div class="flex w-full items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">Buat Purchase Order</h2>
-                <p class="page-subtitle">Pesan barang ke supplier. Stok &amp; utang baru tercatat saat barang diterima.</p>
+                <p class="page-subtitle">Satuan default PO &amp; harga beli terakhir terisi otomatis beserta info HPP Terakhir &amp; HPP Rata-rata.</p>
             </div>
             <a href="{{ route('purchase-orders.index') }}" class="btn btn-secondary">Batal &amp; Kembali</a>
         </div>
@@ -49,7 +49,7 @@
                         <div class="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 md:grid-cols-12 md:items-end">
                             <div class="md:col-span-4">
                                 <label class="label">Produk</label>
-                                <select class="input" x-model.number="row.product_id" @change="row.product_unit_id = ''; row.unit_price = ''" required>
+                                <select class="input" x-model.number="row.product_id" @change="onProductChange(row)" required>
                                     <option value="">Pilih produk…</option>
                                     <template x-for="p in products" :key="p.id">
                                         <option :value="p.id" x-text="p.label"></option>
@@ -58,10 +58,10 @@
                             </div>
                             <div class="md:col-span-2">
                                 <label class="label">Satuan Beli</label>
-                                <select class="input" :name="`items[${i}][product_unit_id]`" x-model.number="row.product_unit_id" required>
+                                <select class="input" :name="`items[${i}][product_unit_id]`" x-model.number="row.product_unit_id" @change="onUnitChange(row)" required>
                                     <option value="">Pilih…</option>
                                     <template x-for="u in unitsOf(row.product_id)" :key="u.id">
-                                        <option :value="u.id" x-text="u.name + (u.factor != 1 ? ' (' + u.factor + ')' : '')"></option>
+                                        <option :value="u.id" x-text="u.name + (u.factor != 1 ? ' (' + u.factor + ')' : '') + (u.is_default_purchase ? ' ★' : '')"></option>
                                     </template>
                                 </select>
                             </div>
@@ -76,7 +76,20 @@
                             <div class="md:col-span-1">
                                 <button type="button" class="btn btn-ghost btn-sm w-full text-red-600" @click="remove(i)" aria-label="Hapus baris">&times;</button>
                             </div>
-                            <p class="hint md:col-span-12" x-show="hint(row)" x-text="hint(row)"></p>
+                            <div class="md:col-span-12 flex flex-wrap items-center gap-x-4 gap-y-1 rounded bg-white px-3 py-1.5 text-xs text-slate-600 border border-slate-200" x-show="productOf(row.product_id)">
+                                <span>
+                                    <span class="text-slate-400">HPP Terakhir:</span>
+                                    <strong class="font-mono text-gunmetal" x-text="rupiah(productOf(row.product_id)?.last_hpp || 0)"></strong>/<span x-text="productOf(row.product_id)?.base_unit"></span>
+                                </span>
+                                <span>
+                                    <span class="text-slate-400">HPP Rata-rata:</span>
+                                    <strong class="font-mono text-teal-700" x-text="rupiah(productOf(row.product_id)?.average_hpp || 0)"></strong>/<span x-text="productOf(row.product_id)?.base_unit"></span>
+                                </span>
+                                <span x-show="baseUnitEstimate(row) !== null">
+                                    <span class="text-slate-400">Estimasi HPP PO ini:</span>
+                                    <strong class="font-mono text-orange-700" x-text="rupiah(baseUnitEstimate(row))"></strong>/<span x-text="productOf(row.product_id)?.base_unit"></span>
+                                </span>
+                            </div>
                         </div>
                     </template>
                     <p class="text-sm font-semibold text-red-600" x-show="rows.length === 0">Tambahkan minimal satu barang.</p>
@@ -97,7 +110,7 @@
                         <div class="kpi-value" x-text="rupiah(total())"></div>
                     </div>
                     <button type="submit" class="btn btn-primary btn-lg w-full" :disabled="rows.length === 0" id="btn-save-po">Buat Purchase Order</button>
-                    <p class="hint">Stok &amp; utang diakui saat penerimaan barang, bukan saat PO dibuat.</p>
+                    <p class="hint">Stok (batch FIFO) &amp; utang diakui saat penerimaan barang (GR), bukan saat PO dibuat.</p>
                 </div>
             </div>
         </div>
@@ -119,13 +132,33 @@
                 rows: (old && old.length ? old : [{}]).map(make),
                 add() { this.rows.push(make()); },
                 remove(i) { this.rows.splice(i, 1); },
-                unitsOf(pid) { const p = this.products.find(x => x.id == pid); return p ? p.units : []; },
-                hint(row) {
-                    const p = this.products.find(x => x.id == row.product_id);
+                productOf(pid) { return this.products.find(x => x.id == pid) || null; },
+                unitsOf(pid) { const p = this.productOf(pid); return p ? p.units : []; },
+                onProductChange(row) {
+                    const p = this.productOf(row.product_id);
+                    if (!p) {
+                        row.product_unit_id = '';
+                        row.unit_price = '';
+                        return;
+                    }
+                    row.product_unit_id = p.default_purchase_unit_id || (p.units[0] ? p.units[0].id : '');
+                    this.onUnitChange(row);
+                },
+                onUnitChange(row) {
+                    const p = this.productOf(row.product_id);
                     const u = p && p.units.find(x => x.id == row.product_unit_id);
-                    if (!p || !u) return '';
-                    const cost = Number(row.unit_price) > 0 ? ' · biaya per satuan dasar ≈ ' + this.rupiah(Number(row.unit_price) / u.factor) : '';
-                    return 'HPP saat ini: ' + this.rupiah(p.hpp) + ' per satuan dasar' + cost;
+                    if (u && u.last_purchase_price !== null && u.last_purchase_price !== undefined) {
+                        row.unit_price = u.last_purchase_price;
+                    } else if (!u) {
+                        row.unit_price = '';
+                    }
+                },
+                baseUnitEstimate(row) {
+                    const p = this.productOf(row.product_id);
+                    const u = p && p.units.find(x => x.id == row.product_unit_id);
+                    const price = Number(row.unit_price);
+                    if (!u || !price || price <= 0) return null;
+                    return price / (Number(u.factor) || 1);
                 },
                 total() { return this.rows.reduce((s, r) => s + (Number(r.qty_ordered) || 0) * (Number(r.unit_price) || 0), 0); },
                 rupiah(n) { return 'Rp ' + new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(n); },

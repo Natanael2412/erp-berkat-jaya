@@ -5,7 +5,7 @@
         $paid = $po->paidAmount();
         $outstanding = $po->outstandingAmount();
         $pStatus = $po->paymentStatus();
-        $canReturn = $po->items->contains(fn ($i) => $i->qtyReturnable() > 0);
+        $canReturn = $po->items->contains(fn ($i) => $i->qtyReturnableBase() > 0);
         $statusBadge = ['completed' => 'badge-green', 'cancelled' => 'badge-red', 'partial' => 'badge-orange', 'open' => 'badge-blue'][$po->status] ?? 'badge-gray';
         $payBadge = ['paid' => 'badge-green', 'partial' => 'badge-orange', 'unpaid' => 'badge-red', 'none' => 'badge-gray'][$pStatus];
     @endphp
@@ -29,7 +29,7 @@
         <div class="kpi">
             <div class="kpi-label">Utang Diakui</div>
             <div class="kpi-value">{{ rp($payable) }}</div>
-            <div class="kpi-foot">barang diterima − retur</div>
+            <div class="kpi-foot">barang diterima − retur potong utang</div>
         </div>
         <div class="kpi">
             <div class="kpi-label">Sudah Dibayar</div>
@@ -89,14 +89,14 @@
                                 <tr>
                                     <td>
                                         <div class="font-bold">{{ $item->productUnit->product->name }}</div>
-                                        <div class="text-xs text-slate-500">{{ $item->productUnit->product->sku }} · {{ $unitName }}</div>
+                                        <div class="text-xs text-slate-500">{{ $item->productUnit->product->sku }} · {{ $unitName }} ({{ num($item->conversion_factor, 0) }} {{ $item->productUnit->product->baseUnit->name }})</div>
                                     </td>
                                     <td class="num">{{ rp($item->unit_price) }}</td>
-                                    <td class="num">{{ num($item->qty_ordered) }}</td>
-                                    <td class="num text-emerald-700">{{ num($item->qtyAccepted()) }}</td>
-                                    <td class="num text-red-600">{{ num($item->qtyRejected()) }}</td>
-                                    <td class="num text-orange-600">{{ num($item->qtyReturned()) }}</td>
-                                    <td class="num font-bold">{{ num($item->qtyRemaining()) }}</td>
+                                    <td class="num">{{ num($item->qty_ordered, 0) }}</td>
+                                    <td class="num text-emerald-700">{{ num($item->qtyAccepted(), 0) }}</td>
+                                    <td class="num text-red-600">{{ num($item->qtyRejected(), 0) }}</td>
+                                    <td class="num text-orange-600">{{ num($item->qtyReturned(), 2) }}</td>
+                                    <td class="num font-bold">{{ num($item->qtyRemaining(), 0) }}</td>
                                 </tr>
                             @endforeach
                         </tbody>
@@ -112,7 +112,7 @@
 
             {{-- Riwayat penerimaan --}}
             <div class="card">
-                <div class="card-header"><h3 class="card-title">Riwayat Penerimaan</h3></div>
+                <div class="card-header"><h3 class="card-title">Riwayat Penerimaan (GR &amp; Batch FIFO)</h3></div>
                 <div class="card-body space-y-4">
                     @forelse ($po->receipts as $gr)
                         <div class="rounded-lg border border-slate-200 p-4">
@@ -126,6 +126,7 @@
                                         $grBatches = $gi->purchaseOrderItem->productUnit->product->batches
                                             ->where('goods_receipt_id', $gr->id)
                                             ->where('purchase_order_item_id', $gi->purchase_order_item_id);
+                                        $baseUnitLabel = $gi->purchaseOrderItem->productUnit->product->baseUnit->name ?? 'Pcs';
                                     @endphp
                                     <li class="space-y-1">
                                         <div class="flex justify-between gap-3">
@@ -136,7 +137,7 @@
                                             <div class="flex flex-wrap gap-1 pl-2">
                                                 @foreach ($grBatches as $b)
                                                     <span class="rounded bg-teal-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-700 border border-teal-200">
-                                                        {{ $b->batch_sku }} ({{ $b->initial_qty }} {{ $gi->purchaseOrderItem->productUnit->product->baseUnit->name ?? 'M' }}, sisa: {{ $b->remaining_qty }})
+                                                        {{ $b->batch_sku }} ({{ $b->initial_qty }} {{ $baseUnitLabel }}, tersedia: {{ $b->available_qty }}@if ($b->quarantined_qty > 0), karantina: {{ $b->quarantined_qty }}@endif)
                                                     </span>
                                                 @endforeach
                                             </div>
@@ -152,26 +153,98 @@
                 </div>
             </div>
 
-            {{-- Riwayat retur --}}
+            {{-- Riwayat retur & tindak lanjut pending_replacement --}}
             @if ($po->returns->isNotEmpty())
                 <div class="card">
-                    <div class="card-header"><h3 class="card-title">Riwayat Retur</h3></div>
+                    <div class="card-header"><h3 class="card-title">Riwayat Retur &amp; Tindak Lanjut</h3></div>
                     <div class="card-body space-y-4">
                         @foreach ($po->returns as $ret)
-                            <div class="rounded-lg border border-orange-200 bg-orange-50/50 p-4">
+                            @php
+                                $isPending = $ret->status === 'pending_replacement';
+                                $settlementBadge = match ($ret->settlement_type) {
+                                    'refund' => 'badge-blue',
+                                    'replacement' => 'badge-teal',
+                                    default => 'badge-orange',
+                                };
+                            @endphp
+                            <div class="rounded-lg border {{ $isPending ? 'border-amber-300 bg-amber-50/60' : 'border-orange-200 bg-orange-50/40' }} p-4" x-data="{ showConvert: false, convType: 'debt_cut' }">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <div class="font-mono text-sm font-bold text-orange-700">{{ $ret->return_number }}</div>
-                                    <div class="text-xs text-slate-500">{{ $ret->return_date->format('d/m/Y') }}</div>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="font-mono text-sm font-bold text-orange-700">{{ $ret->return_number }}</span>
+                                        <span class="badge {{ $settlementBadge }}">{{ $ret->settlementLabel() }}</span>
+                                        <span class="badge {{ $isPending ? 'badge-orange' : 'badge-green' }}">{{ $ret->statusLabel() }}</span>
+                                    </div>
+                                    <div class="text-xs text-slate-500">
+                                        {{ $ret->return_date->format('d/m/Y') }}
+                                        @if ($ret->goodsReceipt) · GR {{ $ret->goodsReceipt->gr_number }} @endif
+                                    </div>
                                 </div>
                                 <ul class="mt-2 space-y-1 text-sm">
                                     @foreach ($ret->items as $ri)
-                                        <li class="flex justify-between gap-3">
-                                            <span>{{ $ri->purchaseOrderItem->productUnit->product->name }}</span>
-                                            <span class="num">−{{ num($ri->qty) }}</span>
+                                        @php
+                                            $retUnitName = $ri->productUnit?->unit?->name ?? $ri->purchaseOrderItem->productUnit->unit->name;
+                                            $baseName = $ri->purchaseOrderItem->productUnit->product->baseUnit->name ?? 'Pcs';
+                                        @endphp
+                                        <li class="flex flex-wrap justify-between gap-3">
+                                            <span>
+                                                {{ $ri->purchaseOrderItem->productUnit->product->name }}
+                                                @if ($ri->productBatch)
+                                                    <span class="ml-1 font-mono text-[10px] rounded bg-white px-1.5 py-0.5 border border-slate-200 text-teal-700">{{ $ri->productBatch->batch_sku }}</span>
+                                                @endif
+                                            </span>
+                                            <span class="num">−{{ num($ri->qty, 0) }} {{ $retUnitName }} ({{ $ri->qty_base > 0 ? $ri->qty_base : num($ri->qty, 0) }} {{ $baseName }})</span>
                                         </li>
                                     @endforeach
                                 </ul>
                                 <p class="mt-2 text-xs italic text-slate-600">Alasan: {{ $ret->reason }}</p>
+                                @if ($ret->refundAccount)
+                                    <p class="mt-1 text-xs text-slate-600">Akun Refund: <strong>{{ $ret->refundAccount->code }} — {{ $ret->refundAccount->name }}</strong></p>
+                                @endif
+                                @if ($ret->resolved_at)
+                                    <p class="mt-1 text-xs text-emerald-700">Diselesaikan {{ $ret->resolved_at->format('d/m/Y H:i') }} oleh {{ $ret->resolver->name ?? '-' }}</p>
+                                @endif
+
+                                @if ($isPending)
+                                    <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-amber-200 pt-3">
+                                        <form method="POST" action="{{ route('purchase-returns.confirm-replacement', $ret) }}" onsubmit="return confirm('Konfirmasi barang pengganti sudah diterima? Stok karantina akan dilepaskan kembali (0 Jurnal).');">
+                                            @csrf
+                                            <button type="submit" class="btn btn-primary btn-sm">Konfirmasi Pengganti Diterima</button>
+                                        </form>
+                                        <button type="button" @click="showConvert = !showConvert" class="btn btn-secondary btn-sm">
+                                            Ubah ke Potong Utang / Refund
+                                        </button>
+                                    </div>
+
+                                    <form x-cloak x-show="showConvert" method="POST" action="{{ route('purchase-returns.convert-settlement', $ret) }}" class="mt-3 space-y-3 rounded-md border border-slate-200 bg-white p-3">
+                                        @csrf
+                                        <div class="grid gap-3 sm:grid-cols-2">
+                                            <div>
+                                                <label class="label">Ubah Penyelesaian Menjadi</label>
+                                                <select name="settlement_type" x-model="convType" class="input text-xs" required>
+                                                    <option value="debt_cut">Potong Utang Supplier</option>
+                                                    <option value="refund">Refund Kas/Bank</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label class="label">Tanggal Penyelesaian</label>
+                                                <input type="date" name="resolved_date" value="{{ today()->toDateString() }}" max="{{ today()->toDateString() }}" class="input text-xs" required>
+                                            </div>
+                                        </div>
+                                        <div x-show="convType === 'refund'" x-cloak>
+                                            <label class="label">Akun Penerima Refund (Kas/Bank)</label>
+                                            <select name="refund_account_id" class="input text-xs" :required="convType === 'refund'">
+                                                <option value="">Pilih Kas/Bank…</option>
+                                                @foreach ($cashAccounts as $acc)
+                                                    <option value="{{ $acc->id }}">{{ $acc->code }} — {{ $acc->name }}</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                        <div class="flex justify-end gap-2">
+                                            <button type="button" @click="showConvert = false" class="btn btn-ghost btn-sm">Batal</button>
+                                            <button type="submit" class="btn btn-warning btn-sm" onclick="return confirm('Konfirmasi konversi retur ini menjadi penyelesaian finansial?');">Proses Konversi</button>
+                                        </div>
+                                    </form>
+                                @endif
                             </div>
                         @endforeach
                     </div>

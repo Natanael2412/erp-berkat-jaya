@@ -1,9 +1,15 @@
 <x-app-layout>
+    @php
+        $quarantined = $product->quarantinedStock();
+        $available = $product->availableStock();
+        $isCable = $product->hasRollUnit();
+    @endphp
+
     <x-slot name="header">
         <div class="flex w-full items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">{{ $product->name }}</h2>
-                <p class="page-subtitle"><span class="font-mono">{{ $product->sku }}</span> · Kartu stok &amp; HPP rata-rata bergerak</p>
+                <p class="page-subtitle"><span class="font-mono">{{ $product->sku }}</span> · Unified Batch FIFO, Kartu Stok &amp; HPP Rata-rata</p>
             </div>
             <div class="flex gap-2 no-print">
                 <a href="{{ route('products.edit', $product) }}" class="btn btn-dark">Edit Produk</a>
@@ -12,11 +18,21 @@
         </div>
     </x-slot>
 
-    <div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div class="kpi">
-            <div class="kpi-label">Stok Saat Ini</div>
-            <div class="kpi-value {{ $product->isLowStock() ? 'text-red-600' : '' }}">{{ num($product->current_stock) }}</div>
+            <div class="kpi-label">Total Stok Fisik</div>
+            <div class="kpi-value {{ $product->isLowStock() ? 'text-red-600' : '' }}">{{ num($product->current_stock, 0) }}</div>
             <div class="kpi-foot">{{ $product->baseUnit->name }} @if ($product->isLowStock()) · <span class="font-bold text-red-600">menipis</span> @endif</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-label">Stok Karantina</div>
+            <div class="kpi-value {{ $quarantined > 0 ? 'text-orange-600' : 'text-slate-400' }}">{{ num($quarantined, 0) }}</div>
+            <div class="kpi-foot">menunggu pengganti supplier</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-label">Stok Tersedia</div>
+            <div class="kpi-value text-emerald-700">{{ num($available, 0) }}</div>
+            <div class="kpi-foot">siap dijual / write-off</div>
         </div>
         <div class="kpi">
             <div class="kpi-label">HPP Rata-rata</div>
@@ -28,11 +44,6 @@
             <div class="kpi-value">{{ rp($product->stockValue()) }}</div>
             <div class="kpi-foot">stok × HPP</div>
         </div>
-        <div class="kpi">
-            <div class="kpi-label">Stok Minimum</div>
-            <div class="kpi-value">{{ num($product->min_stock) }}</div>
-            <div class="kpi-foot">{{ $product->is_active ? 'Produk aktif' : 'Produk nonaktif' }}</div>
-        </div>
     </div>
 
     <div class="mb-6 card">
@@ -40,7 +51,7 @@
         <div class="table-wrap">
             <table class="table">
                 <thead>
-                    <tr><th>Satuan</th><th class="text-right">Isi (satuan dasar)</th><th class="text-right">Harga Jual</th><th class="text-center">Status</th></tr>
+                    <tr><th>Satuan</th><th class="text-right">Isi (satuan dasar)</th><th class="text-right">Harga Jual</th><th class="text-center">Default PO</th><th class="text-center">Status</th></tr>
                 </thead>
                 <tbody>
                     @foreach ($product->units as $pu)
@@ -52,6 +63,13 @@
                             <td class="num">{{ num($pu->conversion_factor, 0) }} {{ $product->baseUnit->name }}</td>
                             <td class="num">{{ rp($pu->selling_price) }}</td>
                             <td class="text-center">
+                                @if ($pu->is_default_purchase)
+                                    <span class="badge badge-teal">Default Beli</span>
+                                @else
+                                    <span class="text-xs text-slate-400">—</span>
+                                @endif
+                            </td>
+                            <td class="text-center">
                                 <span class="badge {{ $pu->is_active ? 'badge-green' : 'badge-gray' }}">{{ $pu->is_active ? 'Aktif' : 'Nonaktif' }}</span>
                             </td>
                         </tr>
@@ -61,90 +79,114 @@
         </div>
     </div>
 
-    @if ($product->batches->isNotEmpty())
-        <div class="mb-6 card" x-data="{
-            modalOpen: false,
-            batchId: null,
-            batchSku: '',
-            maxQty: 1,
-            qty: 1,
-            writeOffDate: '{{ today()->toDateString() }}',
-            reason: '',
-            actionUrl: '',
-            openWriteOff(id, sku, remaining) {
-                this.batchId = id;
-                this.batchSku = sku;
-                this.maxQty = remaining;
-                this.qty = remaining;
-                this.writeOffDate = '{{ today()->toDateString() }}';
-                this.reason = '';
-                this.actionUrl = '{{ url('products/' . $product->id . '/batches') }}/' + id + '/write-off';
-                this.modalOpen = true;
-            }
-        }">
-            <div class="card-header">
-                <h3 class="card-title">Daftar Entitas Stok Rol Fisik (Batch / SKU Terpisah)</h3>
-                <span class="badge badge-teal">{{ $product->batches->where('status', 'active')->where('remaining_qty', '>', 0)->count() }} Rol Aktif</span>
+    {{-- Unified Product Batches (FIFO) & Write-Off --}}
+    <div class="mb-6 card" x-data="{
+        modalOpen: false,
+        fifoModalOpen: false,
+        batchSku: '',
+        maxQty: 1,
+        qty: 1,
+        writeOffDate: '{{ today()->toDateString() }}',
+        reason: '',
+        actionUrl: '',
+        fifoQty: 1,
+        fifoDate: '{{ today()->toDateString() }}',
+        fifoReason: '',
+        openWriteOff(id, sku, availableQty) {
+            this.batchSku = sku;
+            this.maxQty = availableQty;
+            this.qty = availableQty;
+            this.writeOffDate = '{{ today()->toDateString() }}';
+            this.reason = '';
+            this.actionUrl = '{{ url('products/' . $product->id . '/batches') }}/' + id + '/write-off';
+            this.modalOpen = true;
+        }
+    }">
+        <div class="card-header flex-wrap">
+            <div>
+                <h3 class="card-title">
+                    {{ $isCable ? 'Daftar Entitas Stok Rol Fisik (Batch / SKU Terpisah)' : 'Daftar Batch Persediaan (Unified FIFO)' }}
+                </h3>
             </div>
-            <div class="table-wrap">
-                <table class="table">
-                    <thead>
-                        <tr>
-                            <th>SKU Batch Rol</th>
-                            <th>Ref. Penerimaan</th>
-                            <th>Tanggal Masuk</th>
-                            <th class="text-right">Kapasitas Awal</th>
-                            <th class="text-right">Sisa Stok Rol</th>
-                            <th class="text-right">HPP Masuk / {{ $product->baseUnit->name }}</th>
-                            <th class="text-center">Status Rol</th>
+            <div class="flex items-center gap-2 no-print">
+                <span class="badge badge-teal">{{ $product->batches->where('status', 'active')->where('remaining_qty', '>', 0)->count() }} Batch Aktif</span>
+                @if (! $isCable && $available > 0)
+                    <button type="button" @click="fifoModalOpen = true" class="btn btn-danger btn-sm" id="btn-writeoff-fifo">
+                        Write-off Stok (Auto-FIFO)
+                    </button>
+                @endif
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>SKU Batch</th>
+                        <th>Sumber / Ref</th>
+                        <th>Tanggal Masuk</th>
+                        <th class="text-right">Awal</th>
+                        <th class="text-right">Sisa Fisik</th>
+                        <th class="text-right">Karantina</th>
+                        <th class="text-right">Tersedia</th>
+                        <th class="text-right">Unit Cost / {{ $product->baseUnit->name }}</th>
+                        <th class="text-center">Status</th>
+                        @if ($isCable)
                             <th class="text-right no-print">Aksi</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach ($product->batches as $batch)
-                            <tr>
-                                <td class="font-mono text-xs font-bold text-teal-700">{{ $batch->batch_sku }}</td>
-                                <td class="font-mono text-xs">
-                                    @if ($batch->goodsReceipt)
-                                        <a href="{{ route('purchase-orders.show', $batch->goodsReceipt->purchase_order_id) }}" class="text-teal-600 hover:underline">
-                                            {{ $batch->goodsReceipt->gr_number }}
-                                        </a>
-                                    @else
-                                        Saldo Awal
+                        @endif
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse ($product->batches as $batch)
+                        <tr>
+                            <td class="font-mono text-xs font-bold text-teal-700">{{ $batch->batch_sku }}</td>
+                            <td class="font-mono text-xs">
+                                @if ($batch->goodsReceipt)
+                                    <a href="{{ route('purchase-orders.show', $batch->goodsReceipt->purchase_order_id) }}" class="text-teal-600 hover:underline">
+                                        {{ $batch->goodsReceipt->gr_number }}
+                                    </a>
+                                @else
+                                    <span class="badge badge-gray">{{ $batch->sourceTypeLabel() }}</span>
+                                @endif
+                            </td>
+                            <td>{{ $batch->received_date ? $batch->received_date->format('d/m/Y') : '—' }}</td>
+                            <td class="num">{{ num($batch->initial_qty, 0) }} {{ $product->baseUnit->name }}</td>
+                            <td class="num font-semibold {{ $batch->remaining_qty > 0 ? 'text-slate-700' : 'text-slate-400' }}">
+                                {{ num($batch->remaining_qty, 0) }}
+                            </td>
+                            <td class="num {{ $batch->quarantined_qty > 0 ? 'font-bold text-orange-600' : 'text-slate-400' }}">
+                                {{ $batch->quarantined_qty }}
+                            </td>
+                            <td class="num font-bold {{ $batch->available_qty > 0 ? 'text-emerald-700' : 'text-slate-400' }}">
+                                {{ num($batch->available_qty, 0) }} {{ $product->baseUnit->name }}
+                            </td>
+                            <td class="num">{{ rp($batch->unit_cost) }}</td>
+                            <td class="text-center">
+                                @if ($batch->status === 'written_off')
+                                    <span class="badge badge-red">Write-off</span>
+                                    @if ($batch->write_off_reason)
+                                        <div class="mt-1 text-[11px] text-slate-500">
+                                            {{ $batch->write_off_reason }}
+                                            @if ($batch->written_off_at)
+                                                ({{ $batch->written_off_at->format('d/m/Y') }})
+                                            @endif
+                                        </div>
                                     @endif
-                                </td>
-                                <td>{{ $batch->received_date ? $batch->received_date->format('d/m/Y') : '—' }}</td>
-                                <td class="num">{{ num($batch->initial_qty, 0) }} {{ $product->baseUnit->name }}</td>
-                                <td class="num font-bold {{ $batch->remaining_qty > 0 ? 'text-emerald-700' : 'text-slate-400' }}">
-                                    {{ num($batch->remaining_qty, 0) }} {{ $product->baseUnit->name }}
-                                </td>
-                                <td class="num">{{ rp($batch->unit_cost) }}</td>
-                                <td class="text-center">
-                                    @if ($batch->status === 'written_off')
-                                        <span class="badge badge-red">Write-off</span>
-                                        @if ($batch->write_off_reason)
-                                            <div class="mt-1 text-[11px] text-slate-500">
-                                                {{ $batch->write_off_reason }}
-                                                @if ($batch->written_off_at)
-                                                    ({{ $batch->written_off_at->format('d/m/Y') }})
-                                                @endif
-                                            </div>
-                                        @endif
-                                    @elseif ($batch->status === 'exhausted' || $batch->remaining_qty <= 0)
-                                        <span class="badge badge-gray">Habis</span>
-                                    @elseif ($batch->remaining_qty < $batch->initial_qty)
-                                        <span class="badge badge-orange">Terpotong (Sisa {{ $batch->remaining_qty }} {{ $product->baseUnit->name }})</span>
-                                        @if ($batch->write_off_reason)
-                                            <div class="mt-1 text-[11px] text-slate-500">Write-off parsial: {{ $batch->write_off_reason }}</div>
-                                        @endif
-                                    @else
-                                        <span class="badge badge-green">Utuh ({{ $batch->initial_qty }} {{ $product->baseUnit->name }})</span>
+                                @elseif ($batch->status === 'exhausted' || $batch->remaining_qty <= 0)
+                                    <span class="badge badge-gray">Habis</span>
+                                @elseif ($batch->remaining_qty < $batch->initial_qty)
+                                    <span class="badge badge-orange">Terpotong (Sisa {{ $batch->remaining_qty }})</span>
+                                    @if ($batch->write_off_reason)
+                                        <div class="mt-1 text-[11px] text-slate-500">Write-off parsial: {{ $batch->write_off_reason }}</div>
                                     @endif
-                                </td>
+                                @else
+                                    <span class="badge badge-green">Utuh ({{ $batch->initial_qty }} {{ $product->baseUnit->name }})</span>
+                                @endif
+                            </td>
+                            @if ($isCable)
                                 <td class="text-right no-print">
-                                    @if ($batch->status === 'active' && $batch->remaining_qty > 0)
+                                    @if ($batch->status === 'active' && $batch->available_qty > 0)
                                         <button type="button"
-                                                @click="openWriteOff({{ $batch->id }}, @js($batch->batch_sku), {{ (int) $batch->remaining_qty }})"
+                                                @click="openWriteOff({{ $batch->id }}, @js($batch->batch_sku), {{ (int) $batch->available_qty }})"
                                                 class="btn btn-sm btn-danger">
                                             Write-off
                                         </button>
@@ -152,17 +194,23 @@
                                         <span class="text-xs text-slate-400">—</span>
                                     @endif
                                 </td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
+                            @endif
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="{{ $isCable ? 10 : 9 }}" class="py-8 text-center text-slate-500">Belum ada batch persediaan untuk produk ini.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
 
-            {{-- Modal Write-off Batch --}}
+        {{-- Modal Write-off Batch (Kabel Rol) --}}
+        @if ($isCable)
             <div x-cloak x-show="modalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @keydown.escape.window="modalOpen = false">
                 <div class="w-full max-w-md rounded-lg bg-white shadow-xl border border-slate-200" @click.outside="modalOpen = false">
                     <div class="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-                        <h3 class="text-sm font-bold uppercase tracking-wider text-gunmetal">Write-off Batch <span class="font-mono text-red-600" x-text="batchSku"></span></h3>
+                        <h3 class="text-sm font-bold uppercase tracking-wider text-gunmetal">Write-off Rol <span class="font-mono text-red-600" x-text="batchSku"></span></h3>
                         <button type="button" @click="modalOpen = false" class="text-slate-400 hover:text-slate-700 text-lg font-bold">&times;</button>
                     </div>
                     <form method="POST" :action="actionUrl" class="p-5 space-y-4">
@@ -170,7 +218,7 @@
                         <div>
                             <label class="label" for="wo_qty">Qty Write-off ({{ $product->baseUnit->name }}) <span class="text-red-500">*</span></label>
                             <input id="wo_qty" type="number" name="qty" x-model.number="qty" min="1" :max="maxQty" step="1" class="input num" required>
-                            <p class="hint">Maksimal sisa batch: <span class="font-mono font-bold" x-text="maxQty"></span> {{ $product->baseUnit->name }}.</p>
+                            <p class="hint">Sisa tersedia rol: <span class="font-mono font-bold" x-text="maxQty"></span> {{ $product->baseUnit->name }} (default menolkan seluruh sisa tersedia rol).</p>
                         </div>
                         <div>
                             <label class="label" for="wo_date">Tanggal Write-off <span class="text-red-500">*</span></label>
@@ -178,17 +226,49 @@
                         </div>
                         <div>
                             <label class="label" for="wo_reason">Alasan Write-off <span class="text-red-500">*</span></label>
-                            <input id="wo_reason" type="text" name="reason" x-model="reason" maxlength="255" placeholder="Mis. kabel terkelupas / rusak / hilang" class="input" required>
+                            <input id="wo_reason" type="text" name="reason" x-model="reason" maxlength="255" placeholder="Mis. kabel terkelupas / rusak / sisa ujung rol" class="input" required>
                         </div>
                         <div class="flex justify-end gap-2 pt-2">
                             <button type="button" @click="modalOpen = false" class="btn btn-secondary">Batal</button>
-                            <button type="submit" class="btn btn-danger" onclick="return confirm('Konfirmasi write-off stok batch ini? Jurnal beban write-off akan dicatat otomatis.');">Simpan Write-off</button>
+                            <button type="submit" class="btn btn-danger" onclick="return confirm('Konfirmasi write-off stok rol ini? Jurnal beban write-off (5-1300) akan dicatat otomatis.');">Simpan Write-off</button>
                         </div>
                     </form>
                 </div>
             </div>
-        </div>
-    @endif
+        @endif
+
+        {{-- Modal Write-off Auto-FIFO (Non-Kabel) --}}
+        @unless ($isCable)
+            <div x-cloak x-show="fifoModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @keydown.escape.window="fifoModalOpen = false">
+                <div class="w-full max-w-md rounded-lg bg-white shadow-xl border border-slate-200" @click.outside="fifoModalOpen = false">
+                    <div class="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+                        <h3 class="text-sm font-bold uppercase tracking-wider text-gunmetal">Write-off Auto-FIFO · {{ $product->sku }}</h3>
+                        <button type="button" @click="fifoModalOpen = false" class="text-slate-400 hover:text-slate-700 text-lg font-bold">&times;</button>
+                    </div>
+                    <form method="POST" action="{{ route('products.write-off', $product) }}" class="p-5 space-y-4">
+                        @csrf
+                        <div>
+                            <label class="label" for="fifo_qty">Qty Write-off ({{ $product->baseUnit->name }}) <span class="text-red-500">*</span></label>
+                            <input id="fifo_qty" type="number" name="qty" x-model.number="fifoQty" min="1" max="{{ max(1, $available) }}" step="1" class="input num" required>
+                            <p class="hint">Maksimal stok tersedia: <strong class="font-mono">{{ $available }}</strong> {{ $product->baseUnit->name }} (melewati stok karantina). Pemotongan dilakukan otomatis dari batch tertua (FIFO).</p>
+                        </div>
+                        <div>
+                            <label class="label" for="fifo_date">Tanggal Write-off <span class="text-red-500">*</span></label>
+                            <input id="fifo_date" type="date" name="write_off_date" x-model="fifoDate" max="{{ today()->toDateString() }}" class="input" required>
+                        </div>
+                        <div>
+                            <label class="label" for="fifo_reason">Alasan Write-off <span class="text-red-500">*</span></label>
+                            <input id="fifo_reason" type="text" name="reason" x-model="fifoReason" maxlength="255" placeholder="Mis. pecah / rusak di gudang / hilang" class="input" required>
+                        </div>
+                        <div class="flex justify-end gap-2 pt-2">
+                            <button type="button" @click="fifoModalOpen = false" class="btn btn-secondary">Batal</button>
+                            <button type="submit" class="btn btn-danger" onclick="return confirm('Konfirmasi write-off Auto-FIFO produk ini?');">Simpan Write-off FIFO</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        @endunless
+    </div>
 
     <div class="card">
         <div class="card-header flex-wrap">
@@ -214,7 +294,7 @@
                     <tr>
                         <th>Tanggal</th>
                         <th>Jenis</th>
-                        <th>Referensi / Batch</th>
+                        <th>Referensi / Batch / Catatan</th>
                         <th class="text-right">Masuk</th>
                         <th class="text-right">Keluar</th>
                         <th class="text-right">Biaya/Unit</th>
@@ -228,17 +308,20 @@
                             $ref = $m->source?->gr_number
                                 ?? $m->source?->invoice_number
                                 ?? $m->source?->return_number
-                                ?? ($m->source instanceof \App\Models\ProductBatch ? $m->source->batch_sku : '—');
+                                ?? ($m->source instanceof \App\Models\ProductBatch ? $m->source->batch_sku : ($m->source instanceof \App\Models\OpeningBalanceItem ? 'SALDO-AWAL' : '—'));
                             $in = in_array($m->type, ['opening', 'purchase', 'sale_void'], true);
                             $badgeClass = $m->type === 'write_off' ? 'badge-red' : ($in ? 'badge-green' : 'badge-orange');
                         @endphp
                         <tr>
                             <td class="whitespace-nowrap">{{ $m->movement_date->format('d/m/Y H:i') }}</td>
                             <td><span class="badge {{ $badgeClass }}">{{ $m->typeLabel() }}</span></td>
-                            <td class="font-mono text-xs">
-                                {{ $ref }}
+                            <td class="text-xs">
+                                <span class="font-mono">{{ $ref }}</span>
                                 @if ($m->batch)
-                                    <span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700">{{ $m->batch->batch_sku }}</span>
+                                    <span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-700">{{ $m->batch->batch_sku }}</span>
+                                @endif
+                                @if ($m->notes)
+                                    <div class="mt-0.5 text-[11px] text-slate-500">{{ $m->notes }}</div>
                                 @endif
                             </td>
                             <td class="num text-emerald-700">{{ (float) $m->qty_in > 0 ? '+'.num($m->qty_in, 0) : '—' }}</td>

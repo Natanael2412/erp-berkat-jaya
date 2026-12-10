@@ -1,21 +1,19 @@
 <x-app-layout>
     <x-slot name="header">
         <h2 class="page-title">Neraca Saldo (Trial Balance)</h2>
-        <p class="page-subtitle">Ringkasan saldo buku besar dari setiap akun hingga tanggal yang ditentukan.</p>
+        <p class="page-subtitle">Ringkasan saldo buku besar dari setiap akun hingga tanggal akhir periode.</p>
     </x-slot>
 
     <x-slot name="actions">
+        <a href="{{ request()->fullUrlWithQuery(['export' => 'pdf']) }}" class="btn btn-secondary btn-sm no-print">Export PDF</a>
         <a href="{{ request()->fullUrlWithQuery(['export' => 'csv']) }}" class="btn btn-secondary btn-sm no-print">Export CSV</a>
         <button type="button" onclick="window.print()" class="btn btn-dark btn-sm no-print">Cetak</button>
     </x-slot>
 
     <div class="card max-w-4xl mx-auto mb-6">
         <div class="card-header bg-slate-50 no-print">
-            <form method="GET" action="{{ route('reports.trial-balance') }}" class="flex gap-3 items-end">
-                <div>
-                    <label class="label">Per Tanggal</label>
-                    <input type="date" name="as_of" value="{{ $asOf }}" class="input w-48">
-                </div>
+            <form method="GET" action="{{ route('reports.trial-balance') }}" class="flex flex-wrap gap-3 items-end">
+                @include('reports.partials.period-filter', ['period' => $period])
                 <div>
                     <button type="submit" class="btn btn-dark">Tampilkan Neraca Saldo</button>
                 </div>
@@ -75,12 +73,10 @@
         <div class="p-4 bg-slate-50 text-center">
             @if($balanced)
                 <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-sm font-bold">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                     Sisi Debit dan Kredit Seimbang (Balanced)
                 </span>
             @else
                 <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-100 text-red-800 text-sm font-bold">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
                     Terdapat Selisih Rp {{ number_format(abs($total_debit - $total_credit), 0, ',', '.') }}
                 </span>
             @endif

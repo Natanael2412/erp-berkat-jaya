@@ -85,5 +85,21 @@ class DatabaseSeeder extends Seeder
             'phone' => '031-7770002',
             'address' => 'Surabaya',
         ]);
+        Supplier::updateOrCreate(['code' => 'SUP-003'], [
+            'name' => 'PT Philips Lighting Indonesia',
+            'phone' => '021-8899003',
+            'address' => 'Pulogadung, Jakarta Timur',
+        ]);
+        Supplier::updateOrCreate(['code' => 'SUP-004'], [
+            'name' => 'PT Broco & Schneider Distributor',
+            'phone' => '021-6623344',
+            'address' => 'Mangga Dua, Jakarta Barat',
+        ]);
+
+        // Saat dijalankan melalui `php artisan migrate:fresh --seed` di lingkungan lokal/demo,
+        // langsung isi skenario demo ringkas Okt–Des 2026 (dilewati saat PHPUnit agar unit test mulai dari database bersih).
+        if (! app()->runningUnitTests()) {
+            $this->call(FullYear2026Seeder::class);
+        }
     }
 }

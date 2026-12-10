@@ -61,7 +61,9 @@ class PurchaseOrder extends Model
     /** Relasi yang dibutuhkan untuk menghitung semua nilai turunan. */
     public const SUMMARY_RELATIONS = [
         'items.receiptItems',
-        'items.returnItems',
+        'items.returnItems.purchaseReturn',
+        'items.returnItems.productBatch',
+        'items.returnItems.productUnit',
         'payments',
     ];
 

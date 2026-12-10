@@ -45,9 +45,37 @@ class PurchaseOrderItem extends Model
         return round((float) $this->receiptItems->sum('qty_rejected'), 4);
     }
 
+    public function qtyAcceptedBase(): int
+    {
+        return (int) round($this->qtyAccepted() * (float) $this->conversion_factor);
+    }
+
+    public function qtyReturnedBase(): int
+    {
+        return (int) $this->returnItems->sum(function (PurchaseReturnItem $r) {
+            $ret = $r->purchaseReturn;
+            if ($ret && $ret->settlement_type === 'replacement' && $ret->status === 'completed') {
+                return 0;
+            }
+
+            if ((int) $r->qty_base > 0) {
+                return (int) $r->qty_base;
+            }
+
+            return (int) round((float) $r->qty * (float) $this->conversion_factor);
+        });
+    }
+
+    public function qtyReturnableBase(): int
+    {
+        return max(0, $this->qtyAcceptedBase() - $this->qtyReturnedBase());
+    }
+
     public function qtyReturned(): float
     {
-        return round((float) $this->returnItems->sum('qty'), 4);
+        $factor = max(1.0, (float) $this->conversion_factor);
+
+        return round($this->qtyReturnedBase() / $factor, 4);
     }
 
     public function qtyRemaining(): float
@@ -55,10 +83,12 @@ class PurchaseOrderItem extends Model
         return max(0, round((float) $this->qty_ordered - $this->qtyAccepted(), 4));
     }
 
-    /** Qty yang masih bisa diretur ke supplier. */
+    /** Qty yang masih bisa diretur ke supplier (dalam satuan beli PO). */
     public function qtyReturnable(): float
     {
-        return max(0, round($this->qtyAccepted() - $this->qtyReturned(), 4));
+        $factor = max(1.0, (float) $this->conversion_factor);
+
+        return max(0, round($this->qtyReturnableBase() / $factor, 4));
     }
 
     public function receivedValue(): float
@@ -66,9 +96,24 @@ class PurchaseOrderItem extends Model
         return round($this->receiptItems->sum(fn ($r) => $r->value($this)), 2);
     }
 
+    public function debtCutReturnedValue(): float
+    {
+        return round($this->returnItems->sum(function (PurchaseReturnItem $r) {
+            $ret = $r->purchaseReturn;
+            $settlement = $ret?->settlement_type ?? 'debt_cut';
+            $status = $ret?->status ?? 'completed';
+
+            if ($settlement !== 'debt_cut' || $status !== 'completed') {
+                return 0.0;
+            }
+
+            return $r->value($this);
+        }), 2);
+    }
+
     public function returnedValue(): float
     {
-        return round($this->returnItems->sum(fn ($r) => $r->value($this)), 2);
+        return $this->debtCutReturnedValue();
     }
 
     /** Biaya per satuan dasar. */

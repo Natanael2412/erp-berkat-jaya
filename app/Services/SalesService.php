@@ -5,17 +5,18 @@ namespace App\Services;
 use App\Models\ProductBatch;
 use App\Models\ProductUnit;
 use App\Models\Sale;
+use App\Models\StockMovement;
 use App\Support\Accounts;
 use App\Support\DocumentNumber;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Siklus penjualan (outbound / POS).
- *
- * Jurnal penjualan:
- *  1. Kas/Bank (D)  / Penjualan (K)   sebesar total harga jual
- *  2. HPP (D)       / Persediaan (K)  sebesar SUM(qty dasar x hpp_at_sale)
+ * Siklus penjualan (outbound / POS) berbasis Unified product_batches (FIFO):
+ * - Seluruh validasi stok wajib mengecek available_qty (remaining_qty - quarantined_qty).
+ * - Kabel: kasir memilih batch rol fisik (tidak boleh gabung lintas rol dalam 1 potongan).
+ * - Non-Kabel: potong otomatis secara Auto-FIFO dari batch aktif tertua (received_date ASC, id ASC).
+ * - Void: membaca stock_movements penjualan untuk mengembalikan qty persis ke batch asal.
  */
 class SalesService
 {
@@ -57,85 +58,137 @@ class SalesService
                 ];
             }
 
-            // Pessimistic locking: SELECT ... FOR UPDATE pada semua produk di keranjang.
+            // Pessimistic locking: lock produk & seluruh batch aktif (FIFO)
             $products = $this->inventory->lockProducts(array_map(fn ($l) => $l['unit']->product_id, $lines));
             $products->load(['baseUnit', 'units.unit']);
 
-            // Validasi stok total per produk (satu produk bisa muncul dengan beberapa satuan).
-            $needed = [];
-            foreach ($lines as $l) {
-                $pid = $l['unit']->product_id;
-                $needed[$pid] = ($needed[$pid] ?? 0) + $l['qty'] * (int) round((float) $l['unit']->conversion_factor);
-            }
-            foreach ($needed as $pid => $qtyBase) {
-                $p = $products[$pid];
-                if ($qtyBase - (float) $p->current_stock > 0.00005) {
-                    throw ValidationException::withMessages([
-                        'cart' => "Stok {$p->name} tidak mencukupi. Tersedia " . rtrim(rtrim(number_format((float) $p->current_stock, 4, ',', '.'), '0'), ',') . " {$p->baseUnit?->name}.",
-                    ]);
-                }
-            }
-
-            // Lock dan alokasikan stok rol fisik (ProductBatch) untuk produk kabel/rol.
             $batchesByProduct = ProductBatch::whereIn('product_id', $products->keys())
                 ->where('status', 'active')
-                ->where('remaining_qty', '>', 0)
-                ->orderBy('id')
+                ->whereRaw('remaining_qty - quarantined_qty > 0')
+                ->orderBy('received_date', 'asc')
+                ->orderBy('id', 'asc')
                 ->lockForUpdate()
                 ->get()
                 ->groupBy('product_id');
 
+            // Siapkan sisa available_qty sementara untuk alokasi keranjang tanpa mendirty model sebelum disimpan
+            $plannedAvail = [];
+            foreach ($batchesByProduct as $productBatches) {
+                foreach ($productBatches as $batch) {
+                    $plannedAvail[$batch->id] = $batch->available_qty;
+                }
+            }
+
+            // Validasi total available_qty per produk (stok karantina tidak boleh terjual)
+            $needed = [];
+            foreach ($lines as $l) {
+                $pid = $l['unit']->product_id;
+                $needed[$pid] = ($needed[$pid] ?? 0) + $l['qty'] * max(1, (int) round((float) $l['unit']->conversion_factor));
+            }
+            foreach ($needed as $pid => $qtyBase) {
+                $p = $products[$pid];
+                $pBatches = $batchesByProduct->get($pid, collect());
+                $available = (int) $pBatches->sum(fn (ProductBatch $b) => $b->available_qty);
+                if ($qtyBase > $available) {
+                    throw ValidationException::withMessages([
+                        'cart' => "Stok tersedia {$p->name} tidak mencukupi. Tersedia {$available} {$p->baseUnit?->name} (tidak termasuk stok karantina).",
+                    ]);
+                }
+            }
+
+            // Alokasikan batch per baris keranjang
             $resolvedLines = [];
             foreach ($lines as $l) {
                 $unit = $l['unit'];
                 $product = $products[$unit->product_id];
-                $factor = (int) round((float) $unit->conversion_factor);
-                $baseQty = $l['qty'] * max(1, $factor);
+                $factor = max(1, (int) round((float) $unit->conversion_factor));
+                $baseQty = $l['qty'] * $factor;
                 $unitCode = strtoupper($unit->unit->code ?? '');
                 $productBatches = $batchesByProduct->get($product->id, collect());
 
-                if ($product->hasRollUnit() && $productBatches->isNotEmpty()) {
+                if ($product->hasRollUnit()) {
                     if ($l['batch_id']) {
                         /** @var ProductBatch|null $batch */
                         $batch = $productBatches->firstWhere('id', $l['batch_id']);
                         if (! $batch) {
                             throw ValidationException::withMessages([
-                                'cart' => "Rol/Batch yang dipilih untuk {$product->name} tidak ditemukan atau sudah habis.",
+                                'cart' => "Rol/Batch yang dipilih untuk {$product->name} tidak ditemukan, sedang dikarantina, atau sudah habis.",
                             ]);
                         }
-                        if ($batch->remaining_qty < $baseQty) {
+                        if ($plannedAvail[$batch->id] < $baseQty) {
                             throw ValidationException::withMessages([
-                                'cart' => "Stok pada rol {$batch->batch_sku} ({$product->name}) tidak mencukupi. Sisa pada rol ini: {$batch->remaining_qty} {$product->baseUnit?->name}, diminta: {$baseQty} {$product->baseUnit?->name}. Tidak boleh menggabungkan potongan lintas rol.",
+                                'cart' => "Stok tersedia pada rol {$batch->batch_sku} ({$product->name}) tidak mencukupi. Tersedia: {$plannedAvail[$batch->id]} {$product->baseUnit?->name}, diminta: {$baseQty} {$product->baseUnit?->name}. Tidak boleh menggabungkan potongan lintas rol.",
                             ]);
                         }
-                        $batch->remaining_qty -= $baseQty;
-                        $resolvedLines[] = ['unit' => $unit, 'qty' => $l['qty'], 'batch' => $batch];
+                        $plannedAvail[$batch->id] -= $baseQty;
+                        $resolvedLines[] = [
+                            'unit' => $unit,
+                            'qty' => $l['qty'],
+                            'base_qty' => $baseQty,
+                            'cuts' => [['batch' => $batch, 'qty_base' => $baseQty]],
+                        ];
                     } elseif ($unitCode === 'ROLL' && $l['qty'] > 1) {
-                        // Pembelian beberapa rol utuh tanpa memilih batch spesifik: alokasikan 1 rol utuh per baris
                         for ($i = 0; $i < $l['qty']; $i++) {
-                            $batch = $productBatches->first(fn (ProductBatch $b) => $b->remaining_qty >= $factor);
+                            $batch = $productBatches->first(fn (ProductBatch $b) => $plannedAvail[$b->id] >= $factor);
                             if (! $batch) {
                                 throw ValidationException::withMessages([
-                                    'cart' => "Tidak ada rol fisik {$product->name} yang memiliki stok utuh {$factor} {$product->baseUnit?->name} untuk memenuhi {$l['qty']} Roll.",
+                                    'cart' => "Tidak ada rol fisik {$product->name} yang memiliki stok tersedia utuh {$factor} {$product->baseUnit?->name} untuk memenuhi {$l['qty']} Roll.",
                                 ]);
                             }
-                            $batch->remaining_qty -= $factor;
-                            $resolvedLines[] = ['unit' => $unit, 'qty' => 1, 'batch' => $batch];
+                            $plannedAvail[$batch->id] -= $factor;
+                            $resolvedLines[] = [
+                                'unit' => $unit,
+                                'qty' => 1,
+                                'base_qty' => $factor,
+                                'cuts' => [['batch' => $batch, 'qty_base' => $factor]],
+                            ];
                         }
                     } else {
-                        // Cari satu rol fisik yang memiliki sisa stok cukup untuk memotong seluruh $baseQty secara utuh
-                        $batch = $productBatches->first(fn (ProductBatch $b) => $b->remaining_qty >= $baseQty);
+                        $batch = $productBatches->first(fn (ProductBatch $b) => $plannedAvail[$b->id] >= $baseQty);
                         if (! $batch) {
-                            $maxRoll = (int) $productBatches->max('remaining_qty');
+                            $maxRoll = (int) ($productBatches->max(fn (ProductBatch $b) => $plannedAvail[$b->id]) ?? 0);
                             throw ValidationException::withMessages([
-                                'cart' => "Tidak ada satu rol tunggal {$product->name} yang mencukupi {$baseQty} {$product->baseUnit?->name} (sisa rol terbesar: {$maxRoll} {$product->baseUnit?->name}). Pilih rol spesifik di POS.",
+                                'cart' => "Tidak ada satu rol tunggal {$product->name} yang mencukupi {$baseQty} {$product->baseUnit?->name} (sisa rol tersedia terbesar: {$maxRoll} {$product->baseUnit?->name}). Pilih rol spesifik di POS.",
                             ]);
                         }
-                        $batch->remaining_qty -= $baseQty;
-                        $resolvedLines[] = ['unit' => $unit, 'qty' => $l['qty'], 'batch' => $batch];
+                        $plannedAvail[$batch->id] -= $baseQty;
+                        $resolvedLines[] = [
+                            'unit' => $unit,
+                            'qty' => $l['qty'],
+                            'base_qty' => $baseQty,
+                            'cuts' => [['batch' => $batch, 'qty_base' => $baseQty]],
+                        ];
                     }
                 } else {
-                    $resolvedLines[] = ['unit' => $unit, 'qty' => $l['qty'], 'batch' => null];
+                    // Non-Kabel: Auto-FIFO dari batch aktif tertua (melewati quarantined_qty)
+                    $remainingNeed = $baseQty;
+                    $cuts = [];
+                    foreach ($productBatches as $batch) {
+                        if ($remainingNeed <= 0) {
+                            break;
+                        }
+                        $avail = $plannedAvail[$batch->id];
+                        if ($avail <= 0) {
+                            continue;
+                        }
+                        $cut = min($remainingNeed, $avail);
+                        $plannedAvail[$batch->id] -= $cut;
+                        $cuts[] = ['batch' => $batch, 'qty_base' => $cut];
+                        $remainingNeed -= $cut;
+                    }
+
+                    if ($remainingNeed > 0) {
+                        throw ValidationException::withMessages([
+                            'cart' => "Stok tersedia {$product->name} tidak mencukupi (tidak termasuk stok karantina).",
+                        ]);
+                    }
+
+                    $resolvedLines[] = [
+                        'unit' => $unit,
+                        'qty' => $l['qty'],
+                        'base_qty' => $baseQty,
+                        'cuts' => $cuts,
+                    ];
                 }
             }
 
@@ -165,48 +218,64 @@ class SalesService
             ]);
 
             $cogs = 0.0;
+            $residual = 0.0;
             foreach ($resolvedLines as $l) {
                 $unit = $l['unit'];
                 $product = $products[$unit->product_id];
-                /** @var ProductBatch|null $batch */
-                $batch = $l['batch'];
-                $baseQty = round($l['qty'] * (float) $unit->conversion_factor, 4);
+                $baseQty = (int) $l['base_qty'];
+                $lineTotalCost = 0.0;
 
-                if ($batch) {
+                foreach ($l['cuts'] as $cutRow) {
+                    /** @var ProductBatch $batch */
+                    $batch = $cutRow['batch'];
+                    $cutQty = (int) $cutRow['qty_base'];
+                    $unitCost = (float) $batch->unit_cost;
+
+                    $batch->remaining_qty -= $cutQty;
                     if ($batch->remaining_qty <= 0) {
                         $batch->status = 'exhausted';
                     }
                     $batch->save();
+
+                    $residual += $this->inventory->stockOutAtCost($product, $cutQty, $unitCost, 'sale', $sale, $now, $batch->id);
+                    $lineTotalCost += $cutQty * $unitCost;
                 }
 
-                $hpp = $this->inventory->stockOutAtAverage($product, $baseQty, 'sale', $sale, $now, $batch?->id);
+                $hppAtSale = $baseQty > 0 ? round($lineTotalCost / $baseQty, 4) : 0.0;
+                $singleBatchId = count($l['cuts']) === 1 ? $l['cuts'][0]['batch']->id : null;
 
-                $item = $sale->items()->create([
+                $sale->items()->create([
                     'product_unit_id' => $unit->id,
-                    'product_batch_id' => $batch?->id,
+                    'product_batch_id' => $singleBatchId,
                     'conversion_factor' => $unit->conversion_factor,
                     'qty' => $l['qty'],
                     'unit_price' => $unit->selling_price,
-                    'hpp_at_sale' => $hpp,
+                    'hpp_at_sale' => $hppAtSale,
                 ]);
-                $cogs += $item->cogs();
+                $cogs += round($lineTotalCost, 2);
             }
-            $cogs = round($cogs, 2);
+            $cogs = round($cogs + $residual, 2);
 
             $cashAccount = Accounts::forPaymentMethod($paymentMethod);
             $journalLines = [
                 ['account' => $cashAccount, 'debit' => $total, 'memo' => 'Penerimaan penjualan'],
                 ['account' => Accounts::PENJUALAN, 'credit' => $total, 'memo' => 'Pendapatan penjualan'],
-                ['account' => Accounts::HPP, 'debit' => $cogs, 'memo' => 'Harga pokok penjualan'],
-                ['account' => Accounts::PERSEDIAAN, 'credit' => $cogs, 'memo' => 'Pengurangan persediaan'],
             ];
+            if ($cogs > 0) {
+                $journalLines[] = ['account' => Accounts::HPP, 'debit' => $cogs, 'memo' => 'Harga pokok penjualan'];
+                $journalLines[] = ['account' => Accounts::PERSEDIAAN, 'credit' => $cogs, 'memo' => 'Pengurangan persediaan'];
+            }
+
             $this->journal->post($now, "Penjualan {$sale->invoice_number} ({$sale->paymentLabel()})", $journalLines, $sale);
 
             return $sale;
         });
     }
 
-    /** Batalkan penjualan: stok kembali sebesar hpp_at_sale dan jurnal dibalik. */
+    /**
+     * Batalkan penjualan: membaca seluruh stock_movements penjualan (type='sale') untuk
+     * mengembalikan remaining_qty persis ke masing-masing batch asal, lalu membalik jurnal.
+     */
     public function void(Sale $sale, string $reason): Sale
     {
         return DB::transaction(function () use ($sale, $reason) {
@@ -215,32 +284,75 @@ class SalesService
                 throw new \DomainException('Transaksi ini sudah dibatalkan.');
             }
 
-            $sale->load('items.productUnit', 'items.productBatch');
-            $products = $this->inventory->lockProducts($sale->items->map(fn ($i) => $i->productUnit->product_id)->all());
+            $saleMovements = StockMovement::where('source_type', $sale->getMorphClass())
+                ->where('source_id', $sale->id)
+                ->where('type', 'sale')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
             $now = now();
 
-            foreach ($sale->items as $item) {
-                $baseQty = (int) round($item->baseQty());
-                if ($item->product_batch_id) {
-                    $batch = ProductBatch::whereKey($item->product_batch_id)->lockForUpdate()->first();
-                    if ($batch) {
-                        $batch->remaining_qty += $baseQty;
-                        if ($batch->status === 'exhausted' && $batch->remaining_qty > 0) {
-                            $batch->status = 'active';
-                        }
-                        $batch->save();
-                    }
-                }
+            if ($saleMovements->isNotEmpty()) {
+                $products = $this->inventory->lockProducts($saleMovements->pluck('product_id')->all());
 
-                $this->inventory->stockIn(
-                    $products[$item->productUnit->product_id],
-                    $item->baseQty(),
-                    (float) $item->hpp_at_sale,
-                    'sale_void',
-                    $sale,
-                    $now,
-                    $item->product_batch_id,
-                );
+                foreach ($saleMovements as $m) {
+                    $qty = (int) round((float) $m->qty_out);
+                    if ($qty <= 0) {
+                        continue;
+                    }
+
+                    if ($m->product_batch_id) {
+                        $batch = ProductBatch::whereKey($m->product_batch_id)->lockForUpdate()->first();
+                        if ($batch) {
+                            $batch->remaining_qty += $qty;
+                            if ($batch->status === 'exhausted' && $batch->remaining_qty > 0) {
+                                $batch->status = 'active';
+                            }
+                            $batch->save();
+                        }
+                    }
+
+                    $this->inventory->stockIn(
+                        $products[$m->product_id],
+                        $qty,
+                        (float) $m->unit_cost,
+                        'sale_void',
+                        $sale,
+                        $now,
+                        $m->product_batch_id,
+                        "Void {$sale->invoice_number}: {$reason}",
+                    );
+                }
+            } else {
+                // Fallback untuk data lama yang mungkin tidak memiliki stock_movements ber-batch
+                $sale->load('items.productUnit');
+                $products = $this->inventory->lockProducts($sale->items->map(fn ($i) => $i->productUnit->product_id)->all());
+
+                foreach ($sale->items as $item) {
+                    $baseQty = (int) round($item->baseQty());
+                    if ($item->product_batch_id) {
+                        $batch = ProductBatch::whereKey($item->product_batch_id)->lockForUpdate()->first();
+                        if ($batch) {
+                            $batch->remaining_qty += $baseQty;
+                            if ($batch->status === 'exhausted' && $batch->remaining_qty > 0) {
+                                $batch->status = 'active';
+                            }
+                            $batch->save();
+                        }
+                    }
+
+                    $this->inventory->stockIn(
+                        $products[$item->productUnit->product_id],
+                        $item->baseQty(),
+                        (float) $item->hpp_at_sale,
+                        'sale_void',
+                        $sale,
+                        $now,
+                        $item->product_batch_id,
+                        "Void {$sale->invoice_number}: {$reason}",
+                    );
+                }
             }
 
             $original = $sale->journals()->whereNull('reversal_of_id')->firstOrFail();

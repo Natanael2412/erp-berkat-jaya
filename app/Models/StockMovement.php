@@ -19,6 +19,7 @@ class StockMovement extends Model
         'unit_cost',
         'balance_qty',
         'balance_hpp',
+        'notes',
         'created_by',
     ];
 

@@ -32,6 +32,8 @@ class JournalService
         ?Model $source = null,
         ?Journal $reversalOf = null,
         ?string $sourceType = null,
+        ?string $templateType = null,
+        string $prefix = 'JU',
     ): Journal {
         if (DB::transactionLevel() === 0) {
             throw new \LogicException('Jurnal harus diposting di dalam transaksi database.');
@@ -75,9 +77,10 @@ class JournalService
         }
 
         $journal = Journal::create([
-            'journal_number' => DocumentNumber::next('JU', $date),
+            'journal_number' => DocumentNumber::next($prefix, $date),
             'journal_date' => $date,
             'description' => $description,
+            'template_type' => $templateType,
             'source_type' => $source?->getMorphClass() ?? $sourceType,
             'source_id' => $source?->getKey(),
             'reversal_of_id' => $reversalOf?->id,
@@ -87,6 +90,29 @@ class JournalService
         $journal->lines()->createMany($normalized);
 
         return $journal;
+    }
+
+    /** Posting jurnal umum menggunakan salah satu dari 4 template cepat. */
+    public function postTemplate(
+        string $templateType,
+        CarbonInterface|string $date,
+        string $description,
+        float $amount,
+        Account $debitAccount,
+        Account $creditAccount,
+    ): Journal {
+        return DB::transaction(fn () => $this->post(
+            $date,
+            $description,
+            [
+                ['account' => $debitAccount->code, 'debit' => $amount, 'memo' => $description],
+                ['account' => $creditAccount->code, 'credit' => $amount, 'memo' => $description],
+            ],
+            null,
+            null,
+            'manual',
+            $templateType,
+        ));
     }
 
     /** Jurnal pembalik: menukar debit dan kredit dari jurnal asal. */

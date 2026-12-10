@@ -52,12 +52,71 @@ class Product extends Model
 
     public function batches()
     {
-        return $this->hasMany(ProductBatch::class)->orderBy('id');
+        return $this->hasMany(ProductBatch::class)->orderBy('received_date')->orderBy('id');
     }
 
     public function availableBatches()
     {
+        return $this->batches()->where('status', 'active')->whereRaw('remaining_qty - quarantined_qty > 0');
+    }
+
+    public function activeBatches()
+    {
         return $this->batches()->where('status', 'active')->where('remaining_qty', '>', 0);
+    }
+
+    public function quarantinedStock(): int
+    {
+        if ($this->relationLoaded('activeBatches')) {
+            return (int) $this->activeBatches->sum('quarantined_qty');
+        }
+        if ($this->relationLoaded('batches')) {
+            return (int) $this->batches->where('status', 'active')->sum('quarantined_qty');
+        }
+
+        return (int) $this->batches()->where('status', 'active')->sum('quarantined_qty');
+    }
+
+    public function availableStock(): int
+    {
+        if ($this->relationLoaded('activeBatches')) {
+            if ($this->activeBatches->isNotEmpty()) {
+                return (int) $this->activeBatches->sum(fn (ProductBatch $b) => $b->available_qty);
+            }
+        } elseif ($this->relationLoaded('availableBatches')) {
+            if ($this->availableBatches->isNotEmpty()) {
+                return (int) $this->availableBatches->sum(fn (ProductBatch $b) => $b->available_qty);
+            }
+        } elseif ($this->relationLoaded('batches')) {
+            $active = $this->batches->where('status', 'active')->where('remaining_qty', '>', 0);
+            if ($active->isNotEmpty()) {
+                return (int) $active->sum(fn (ProductBatch $b) => $b->available_qty);
+            }
+        }
+
+        return max(0, (int) round((float) $this->current_stock) - $this->quarantinedStock());
+    }
+
+    public function defaultPurchaseUnit(): ?ProductUnit
+    {
+        $units = $this->relationLoaded('activeUnits')
+            ? $this->activeUnits
+            : ($this->relationLoaded('units') ? $this->units->where('is_active', true) : $this->activeUnits()->get());
+
+        return $units->firstWhere('is_default_purchase', true)
+            ?? $units->firstWhere('unit_id', $this->base_unit_id)
+            ?? $units->first();
+    }
+
+    public function latestBatchCost(): float
+    {
+        $latest = $this->batches()
+            ->reorder()
+            ->orderByDesc('received_date')
+            ->orderByDesc('id')
+            ->first();
+
+        return $latest ? (float) $latest->unit_cost : (float) $this->current_hpp;
     }
 
     public function hasRollUnit(): bool
