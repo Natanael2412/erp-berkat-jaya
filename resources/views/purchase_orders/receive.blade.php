@@ -1,6 +1,6 @@
 <x-app-layout>
     <x-slot name="header">
-        <div class="flex w-full items-center justify-between gap-3">
+        <div class="flex w-full flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">Terima Barang · <span class="font-mono text-teal-700">{{ $po->po_number }}</span></h2>
                 <p class="page-subtitle">{{ $po->supplier->name }} · isi jumlah yang benar-benar datang dan yang ditolak (cacat/salah).</p>

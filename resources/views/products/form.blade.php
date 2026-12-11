@@ -15,7 +15,7 @@
     @endphp
 
     <x-slot name="header">
-        <div class="flex w-full items-center justify-between gap-3">
+        <div class="flex w-full flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">{{ $editing ? 'Edit Produk' : 'Tambah Produk Baru' }}</h2>
                 <p class="page-subtitle">
@@ -25,6 +25,12 @@
             <a href="{{ $editing ? route('products.show', $product) : route('products.index') }}" class="btn btn-secondary">Batal &amp; Kembali</a>
         </div>
     </x-slot>
+
+    @if ($editing)
+        <div class="mb-4">
+            <x-audit-meta :model="$product" />
+        </div>
+    @endif
 
     <form method="POST" action="{{ $editing ? route('products.update', $product) : route('products.store') }}"
           x-data="productForm({{ \Illuminate\Support\Js::from($initialUnits) }}, {{ \Illuminate\Support\Js::from($units->pluck('name', 'id')) }}, {{ (int) $baseUnitId }})"
@@ -60,7 +66,7 @@
                                 @endforeach
                             </select>
                             @error('base_unit_id') <p class="input-error">{{ $message }}</p> @enderror
-                            <p class="hint">Satuan terkecil yang dijual &amp; disimpan pada batch FIFO, mis. Meter atau Pcs.</p>
+                            <p class="hint">Satuan terkecil yang dijual &amp; disimpan pada stok persediaan, mis. Meter atau Pcs.</p>
                         @endif
                     </div>
                     <div>

@@ -1,6 +1,6 @@
 <x-app-layout>
     <x-slot name="header">
-        <div class="flex justify-between items-center w-full">
+        <div class="flex w-full flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">Data Supplier</h2>
                 <p class="page-subtitle">Kelola daftar pemasok barang untuk kebutuhan toko.</p>

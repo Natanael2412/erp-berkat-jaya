@@ -3,10 +3,13 @@
 namespace App\Models;
 
 use App\Casts\DateOnly;
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Model;
 
 class OpeningBalanceItem extends Model
 {
+    use Auditable;
+
     public const STATUSES = [
         'draft' => 'Draft',
         'locked' => 'Terkunci',
@@ -38,6 +41,7 @@ class OpeningBalanceItem extends Model
         'journal_id',
         'notes',
         'created_by',
+        'updated_by',
         'locked_at',
         'locked_by',
     ];

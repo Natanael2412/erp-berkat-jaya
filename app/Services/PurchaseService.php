@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Account;
+use App\Models\AuditLog;
 use App\Models\GoodsReceipt;
 use App\Models\Product;
 use App\Models\ProductBatch;
@@ -628,11 +629,22 @@ class PurchaseService
                 }
             }
 
-            $return->update([
-                'status' => 'completed',
-                'resolved_at' => now(),
-                'resolved_by' => auth()->id(),
-            ]);
+            AuditLog::withoutAuditing(function () use ($return) {
+                $return->update([
+                    'status' => 'completed',
+                    'resolved_at' => now(),
+                    'resolved_by' => auth()->id(),
+                    'updated_by' => auth()->id(),
+                ]);
+            });
+
+            AuditLog::record(
+                'confirm_replacement',
+                $return,
+                "Konfirmasi barang pengganti diterima untuk retur {$return->return_number}",
+                ['status' => 'pending_replacement'],
+                ['status' => 'completed'],
+            );
 
             return $return->fresh();
         });
@@ -728,13 +740,24 @@ class PurchaseService
                 $inventoryOutTotal += round($qtyBase * $unitCost, 2);
             }
 
-            $return->update([
-                'settlement_type' => $newSettlementType,
-                'refund_account_id' => $newSettlementType === 'refund' ? $refundAccount?->id : null,
-                'status' => 'completed',
-                'resolved_at' => now(),
-                'resolved_by' => auth()->id(),
-            ]);
+            AuditLog::withoutAuditing(function () use ($return, $newSettlementType, $refundAccount) {
+                $return->update([
+                    'settlement_type' => $newSettlementType,
+                    'refund_account_id' => $newSettlementType === 'refund' ? $refundAccount?->id : null,
+                    'status' => 'completed',
+                    'resolved_at' => now(),
+                    'resolved_by' => auth()->id(),
+                    'updated_by' => auth()->id(),
+                ]);
+            });
+
+            AuditLog::record(
+                'convert_settlement',
+                $return,
+                "Konversi retur {$return->return_number} dari Tukar Barang ke " . PurchaseReturn::SETTLEMENT_TYPES[$newSettlementType],
+                ['settlement_type' => 'replacement', 'status' => 'pending_replacement'],
+                ['settlement_type' => $newSettlementType, 'status' => 'completed', 'refund_account_id' => $refundAccount?->id],
+            );
 
             if ($totalReturnValue > 0) {
                 $inventoryOutTotal = round($inventoryOutTotal + $residual, 2);

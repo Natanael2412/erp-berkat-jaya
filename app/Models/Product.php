@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Model;
 
 class Product extends Model
 {
+    use Auditable;
+
     protected $fillable = [
         'sku',
         'name',
@@ -14,7 +17,13 @@ class Product extends Model
         'current_stock',
         'current_hpp',
         'is_active',
+        'updated_by',
     ];
+
+    public function auditIgnoredAttributes(): array
+    {
+        return ['current_stock', 'current_hpp', 'password', 'remember_token', 'created_at', 'updated_at', 'updated_by'];
+    }
 
     protected $casts = [
         'min_stock' => 'decimal:4',

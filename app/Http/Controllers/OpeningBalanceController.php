@@ -38,7 +38,7 @@ class OpeningBalanceController extends Controller
 
         $suppliers = Supplier::where('is_active', true)->orderBy('name')->get();
 
-        $items = OpeningBalanceItem::with(['account', 'product.baseUnit', 'productBatch', 'supplier', 'journal', 'locker', 'settlementJournals'])
+        $items = OpeningBalanceItem::with(['account', 'product.baseUnit', 'productBatch', 'supplier', 'journal', 'creator', 'updater', 'locker', 'settlementJournals'])
             ->where('status', $isLocked ? 'locked' : 'draft')
             ->orderBy('id')
             ->get();

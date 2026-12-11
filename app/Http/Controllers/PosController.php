@@ -61,16 +61,15 @@ class PosController extends Controller
                 ];
             });
 
-        $todaySales = Sale::withTotal()
-            ->where('cashier_id', auth()->id())
+        // R6: Hanya kirim jumlah transaksi hari ini (TANPA nominal omzet agar tidak bisa diintip kasir)
+        $todayCount = Sale::where('cashier_id', auth()->id())
             ->where('status', 'completed')
             ->whereDate('sale_date', today())
-            ->get();
+            ->count();
 
         return view('pos.index', [
             'products' => $products,
-            'todayCount' => $todaySales->count(),
-            'todayTotal' => $todaySales->sum(fn ($s) => $s->total()),
+            'todayCount' => $todayCount,
         ]);
     }
 

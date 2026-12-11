@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Account;
+use App\Models\AuditLog;
 use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\PurchaseOrder;
@@ -75,7 +76,7 @@ class PurchaseOrderController extends Controller
     public function show(PurchaseOrder $purchaseOrder)
     {
         $purchaseOrder->load([
-            'supplier', 'creator',
+            'supplier', 'creator', 'updater',
             'items.productUnit.product.batches', 'items.productUnit.product.baseUnit', 'items.productUnit.unit',
             ...PurchaseOrder::SUMMARY_RELATIONS,
             'receipts.items.purchaseOrderItem.productUnit.product.baseUnit', 'receipts.receiver', 'receipts.journal',
@@ -84,9 +85,11 @@ class PurchaseOrderController extends Controller
             'returns.items.productBatch',
             'returns.goodsReceipt',
             'returns.refundAccount',
+            'returns.creator',
+            'returns.updater',
             'returns.resolver',
             'returns.journal',
-            'payments.account', 'payments.journal',
+            'payments.account', 'payments.creator', 'payments.updater', 'payments.journal',
         ]);
 
         return view('purchase_orders.show', [
@@ -121,7 +124,7 @@ class PurchaseOrderController extends Controller
         $gr = $this->service->receive($purchaseOrder, $data['receipt_date'], $data['items'], $data['notes'] ?? null);
 
         return redirect()->route('purchase-orders.show', $purchaseOrder)
-            ->with('success', "Penerimaan {$gr->gr_number} disimpan. Stok (beserta batch FIFO), HPP, dan jurnal telah diperbarui.");
+            ->with('success', "Penerimaan {$gr->gr_number} disimpan. Stok, HPP, dan jurnal telah diperbarui.");
     }
 
     public function returnForm(PurchaseOrder $purchaseOrder)
@@ -237,12 +240,12 @@ class PurchaseOrderController extends Controller
             'payment_date' => ['required', 'date', 'before_or_equal:today'],
             'amount' => ['required', 'numeric', 'gt:0'],
             'account_id' => ['required', Rule::exists('accounts', 'id')->where('is_cash', true)->where('is_active', true)],
-            'proof' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:2048'],
+            'proof' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:2048'],
             'notes' => ['nullable', 'string', 'max:255'],
         ]);
 
         $proofPath = $request->hasFile('proof')
-            ? $request->file('proof')->store('payment-proofs', 'public')
+            ? $request->file('proof')->store('payment-proofs/suppliers', 'public')
             : null;
 
         try {
@@ -254,6 +257,15 @@ class PurchaseOrderController extends Controller
                 $data['notes'] ?? null,
                 $proofPath,
             );
+            if ($proofPath) {
+                AuditLog::record(
+                    'upload_proof',
+                    $payment,
+                    "Upload bukti pembayaran supplier {$payment->payment_number} ({$purchaseOrder->po_number})",
+                    null,
+                    ['proof_path' => $proofPath],
+                );
+            }
         } catch (\Throwable $e) {
             if ($proofPath) {
                 Storage::disk('public')->delete($proofPath);

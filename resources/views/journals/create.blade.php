@@ -1,6 +1,6 @@
 <x-app-layout>
     <x-slot name="header">
-        <div class="flex items-center justify-between gap-3 w-full">
+        <div class="flex w-full flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">Input Jurnal Umum</h2>
                 <p class="page-subtitle">Gunakan Mode Template Cepat untuk transaksi rutin atau Mode Manual untuk jurnal penyesuaian bebas.</p>
@@ -60,7 +60,7 @@
         }
     }">
         {{-- Toggle Mode Template Cepat vs Mode Manual --}}
-        <div class="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
+        <div class="inline-flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
             <button type="button" @click="mode = 'template'"
                     :class="mode === 'template' ? 'bg-teal-600 text-white shadow-sm' : 'text-slate-600 hover:text-gunmetal'"
                     class="rounded-md px-4 py-2 text-xs font-bold uppercase tracking-wider transition">

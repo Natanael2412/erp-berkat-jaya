@@ -25,11 +25,11 @@ class DashboardController extends Controller
         ];
 
         if ($user->isOwner()) {
-            $totals = $this->reports->accountTotals(null, $today)->keyBy(fn ($r) => $r->account->code);
+            $totals = $this->reports->accountTotals(null, null)->keyBy(fn ($r) => $r->account->code);
             $bal = fn ($code) => $totals[$code]->balance ?? 0.0;
 
             $todayIs = $this->reports->incomeStatement($today, $today);
-            $monthIs = $this->reports->incomeStatement(today()->startOfMonth()->toDateString(), $today);
+            $monthIs = $this->reports->incomeStatement(today()->startOfMonth()->toDateString(), today()->endOfMonth()->toDateString());
 
             // Grafik penjualan 7 hari dari jurnal akun Penjualan.
             $chart = collect(range(6, 0))->map(function ($i) {

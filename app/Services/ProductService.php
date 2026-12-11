@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AuditLog;
 use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\ProductUnit;
@@ -118,11 +119,26 @@ class ProductService
                 }
             }
 
-            $product->units()->where('unit_id', $product->base_unit_id)->update([
-                'selling_price' => $data['base_selling_price'],
-                'is_default_purchase' => ! $hasDefaultSecondary && (bool) ($data['base_is_default_purchase'] ?? false),
-                'is_active' => true,
-            ]);
+            $baseUnitRow = $product->units()->where('unit_id', $product->base_unit_id)->first();
+            $oldBasePrice = $baseUnitRow ? (float) $baseUnitRow->selling_price : null;
+            $newBasePrice = round((float) $data['base_selling_price'], 2);
+
+            if ($baseUnitRow) {
+                $baseUnitRow->update([
+                    'selling_price' => $newBasePrice,
+                    'is_default_purchase' => ! $hasDefaultSecondary && (bool) ($data['base_is_default_purchase'] ?? false),
+                    'is_active' => true,
+                ]);
+                if ($oldBasePrice !== null && abs($oldBasePrice - $newBasePrice) >= 0.01) {
+                    AuditLog::record(
+                        'price_changed',
+                        $product,
+                        "Ubah harga jual satuan dasar {$product->sku} dari " . rp($oldBasePrice) . ' menjadi ' . rp($newBasePrice),
+                        ['base_selling_price' => $oldBasePrice],
+                        ['base_selling_price' => $newBasePrice],
+                    );
+                }
+            }
 
             $keptIds = [];
             $assignedDefault = false;
@@ -134,12 +150,23 @@ class ProductService
 
                 /** @var ProductUnit $unit */
                 $unit = $product->units()->firstOrNew(['unit_id' => $row['unit_id']]);
+                $oldPrice = $unit->exists ? (float) $unit->selling_price : null;
+                $newPrice = round((float) $row['selling_price'], 2);
                 $unit->fill([
                     'conversion_factor' => $row['conversion_factor'],
-                    'selling_price' => $row['selling_price'],
+                    'selling_price' => $newPrice,
                     'is_default_purchase' => $isDefault,
                     'is_active' => true,
                 ])->save();
+                if ($oldPrice !== null && abs($oldPrice - $newPrice) >= 0.01) {
+                    AuditLog::record(
+                        'price_changed',
+                        $product,
+                        "Ubah harga jual satuan konversi {$product->sku} dari " . rp($oldPrice) . ' menjadi ' . rp($newPrice),
+                        ['unit_id' => $unit->unit_id, 'selling_price' => $oldPrice],
+                        ['unit_id' => $unit->unit_id, 'selling_price' => $newPrice],
+                    );
+                }
                 $keptIds[] = $unit->id;
             }
 
@@ -206,13 +233,21 @@ class ProductService
                 ->firstOrFail();
 
             $lossValue = round(($qtyToCut * $unitCost) + $residual, 2);
+            $unitName = $product->baseUnit?->name ?? 'Unit';
             if ($lossValue > 0) {
-                $unitName = $product->baseUnit?->name ?? 'Unit';
                 $this->journal->post($txDate, "Write-off batch {$batch->batch_sku} ({$qtyToCut} {$unitName}): {$reason}", [
                     ['account' => Accounts::BEBAN_WRITEOFF, 'debit' => $lossValue],
                     ['account' => Accounts::PERSEDIAAN, 'credit' => $lossValue],
                 ], $batch);
             }
+
+            AuditLog::record(
+                'write_off',
+                $product,
+                "Write-off batch {$batch->batch_sku} ({$qtyToCut} {$unitName}): {$reason}",
+                ['batch_sku' => $batch->batch_sku, 'remaining_qty' => $batch->remaining_qty + $qtyToCut],
+                ['batch_sku' => $batch->batch_sku, 'qty_cut' => $qtyToCut, 'remaining_qty' => $batch->remaining_qty, 'loss_value' => $lossValue, 'reason' => $reason],
+            );
 
             return $movement;
         });
@@ -298,13 +333,21 @@ class ProductService
             }
 
             $lossValue = round($totalLossRaw + $residual, 2);
+            $unitName = $product->baseUnit?->name ?? 'Unit';
             if ($lossValue > 0) {
-                $unitName = $product->baseUnit?->name ?? 'Unit';
                 $this->journal->post($txDate, "Write-off FIFO {$product->sku} - {$product->name} ({$qty} {$unitName}): {$reason}", [
                     ['account' => Accounts::BEBAN_WRITEOFF, 'debit' => $lossValue],
                     ['account' => Accounts::PERSEDIAAN, 'credit' => $lossValue],
                 ], $product);
             }
+
+            AuditLog::record(
+                'write_off',
+                $product,
+                "Write-off stok {$product->sku} ({$qty} {$unitName}): {$reason}",
+                null,
+                ['qty_cut' => $qty, 'batches_affected' => $movements->count(), 'loss_value' => $lossValue, 'reason' => $reason],
+            );
 
             return $movements;
         });

@@ -4,7 +4,7 @@
             <div>
                 <h2 class="page-title">Modul Saldo Awal (Opening Balance)</h2>
                 <p class="page-subtitle">
-                    {{ $isLocked ? 'Arsip saldo awal terkunci beserta pencatatan pelunasan Utang Awal & Piutang Awal.' : 'Setup saldo awal 3 tab (Kas/Bank/Aset, Persediaan Awal, Utang & Piutang Awal) dengan modal penyeimbang otomatis.' }}
+                    {{ $isLocked ? 'Arsip saldo awal terkunci beserta pencatatan pelunasan Utang Usaha Awal.' : 'Setup saldo awal 3 tab (Kas/Bank/Aset, Persediaan Awal, Utang Usaha Awal) dengan modal penyeimbang otomatis.' }}
                 </p>
             </div>
             @if ($openingJournal)
@@ -67,7 +67,7 @@
                             <input id="cutoff_date" type="date" name="cutoff_date" max="{{ today()->toDateString() }}" value="{{ old('cutoff_date', $cutoffDate) }}" class="input" required>
                             @error('cutoff_date') <p class="input-error">{{ $message }}</p> @enderror
                         </div>
-                        <p class="hint">Seluruh batch persediaan awal dan Jurnal Pembuka (<span class="font-mono">OB-...</span>) akan memakai tanggal cut-off ini. Biasanya akhir bulan sebelum sistem mulai dipakai (mis. 30 September 2026).</p>
+                        <p class="hint">Seluruh batch persediaan awal dan Jurnal Pembuka (<span class="font-mono">OB-...</span>) akan memakai tanggal cut-off ini. Biasanya akhir bulan sebelum sistem mulai dipakai (mis. 30 November 2026).</p>
                     </div>
                 </div>
 
@@ -88,7 +88,7 @@
                             <button type="button" @click="tab = 'ar_ap'"
                                     :class="tab === 'ar_ap' ? 'border-teal-600 text-teal-700 bg-white' : 'border-transparent text-slate-500 hover:text-gunmetal'"
                                     class="rounded-t-md border-b-2 px-4 py-2 text-xs font-bold uppercase tracking-wider transition">
-                                3. Utang &amp; Piutang Awal (<span x-text="payables.length + receivables.length"></span>)
+                                3. Utang Usaha Awal (<span x-text="payables.length"></span>)
                             </button>
                         </div>
                     </div>
@@ -163,14 +163,18 @@
                                     </div>
                                 </div>
                             </template>
-                            <p class="text-sm text-slate-500" x-show="inventories.length === 0">Belum ada persediaan awal. Klik "+ Tambah Produk" untuk menambahkan stok awal ke batch FIFO.</p>
+                            <p class="text-sm text-slate-500" x-show="inventories.length === 0">Belum ada persediaan awal. Klik "+ Tambah Produk" untuk menambahkan stok awal.</p>
+                            <div x-show="inventories.length > 0" class="flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-teal-200 bg-teal-50/70 px-4 py-3">
+                                <span class="text-xs font-bold uppercase tracking-wider text-gunmetal">Total Keseluruhan Nilai Persediaan Awal</span>
+                                <span class="font-mono text-base font-black text-teal-700" x-text="rp(totalInventory)"></span>
+                            </div>
                         </div>
 
-                        {{-- TAB 3: Utang Awal & Piutang Awal --}}
+                        {{-- TAB 3: Utang Usaha Awal (Piutang Awal disembunyikan di UI sesuai R10) --}}
                         <div x-show="tab === 'ar_ap'" x-cloak class="space-y-6">
                             {{-- Utang Awal --}}
                             <div class="space-y-3">
-                                <div class="flex items-center justify-between">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
                                     <h4 class="text-xs font-bold uppercase tracking-wider text-orange-700">Utang Usaha Awal (Kewajiban ke Supplier)</h4>
                                     <button type="button" @click="addPayable()" class="btn btn-secondary btn-sm">+ Tambah Utang Awal</button>
                                 </div>
@@ -204,38 +208,6 @@
                                 </template>
                                 <p class="text-xs text-slate-500" x-show="payables.length === 0">Tidak ada utang usaha awal.</p>
                             </div>
-
-                            {{-- Piutang Awal --}}
-                            <div class="space-y-3 border-t border-slate-200 pt-5">
-                                <div class="flex items-center justify-between">
-                                    <h4 class="text-xs font-bold uppercase tracking-wider text-teal-700">Piutang Usaha Awal (Tagihan ke Pelanggan)</h4>
-                                    <button type="button" @click="addReceivable()" class="btn btn-secondary btn-sm">+ Tambah Piutang Awal</button>
-                                </div>
-                                <template x-for="(row, i) in receivables" :key="i">
-                                    <div class="grid gap-3 rounded-lg border border-teal-200 bg-teal-50/40 p-3 md:grid-cols-12 md:items-end">
-                                        <div class="md:col-span-4">
-                                            <label class="label">Nama Pelanggan</label>
-                                            <input type="text" maxlength="150" :name="`receivables[${i}][counterparty_name]`" x-model="row.counterparty_name" class="input text-xs" placeholder="Nama pelanggan / proyek">
-                                        </div>
-                                        <div class="md:col-span-2">
-                                            <label class="label">No. Nota Lama</label>
-                                            <input type="text" maxlength="60" :name="`receivables[${i}][reference_number]`" x-model="row.reference_number" class="input font-mono text-xs" placeholder="NOTA-...">
-                                        </div>
-                                        <div class="md:col-span-2">
-                                            <label class="label">Jatuh Tempo</label>
-                                            <input type="date" :name="`receivables[${i}][due_date]`" x-model="row.due_date" class="input text-xs">
-                                        </div>
-                                        <div class="md:col-span-3">
-                                            <label class="label">Nominal (Rp)</label>
-                                            <input type="number" step="0.01" min="0" :name="`receivables[${i}][amount]`" x-model="row.amount" class="input num text-xs">
-                                        </div>
-                                        <div class="md:col-span-1">
-                                            <button type="button" @click="receivables.splice(i, 1)" class="btn btn-ghost btn-sm w-full text-red-600">&times;</button>
-                                        </div>
-                                    </div>
-                                </template>
-                                <p class="text-xs text-slate-500" x-show="receivables.length === 0">Tidak ada piutang usaha awal.</p>
-                            </div>
                         </div>
                     </div>
                 </div>
@@ -253,10 +225,6 @@
                         <div class="flex justify-between">
                             <span class="text-slate-600">Persediaan Barang Awal</span>
                             <span class="num font-semibold" x-text="rp(totalInventory)"></span>
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-600">Piutang Usaha Awal</span>
-                            <span class="num font-semibold" x-text="rp(totalReceivable)"></span>
                         </div>
                         <div class="flex justify-between border-t border-slate-200 pt-2 font-bold text-gunmetal">
                             <span>Total Aset (Debit)</span>
@@ -338,6 +306,11 @@
                     <span class="font-mono text-xs font-bold">{{ $openingJournal->journal_number }}</span>
                 @endif
             </div>
+            @if ($items->isNotEmpty())
+                <div class="mt-2">
+                    <x-audit-meta :model="$items->first()" />
+                </div>
+            @endif
         </div>
 
         <div x-data="{
@@ -359,22 +332,25 @@
             }
         }" class="space-y-6">
             @if ($items->isNotEmpty())
-                <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                @php $hasReceivables = $lockedReceivables->isNotEmpty(); @endphp
+                <div class="grid gap-4 sm:grid-cols-2 {{ $hasReceivables ? 'lg:grid-cols-4' : 'lg:grid-cols-3' }}">
                     <div class="kpi">
                         <div class="kpi-label">Total Aset Awal</div>
                         <div class="kpi-value text-teal-700">{{ rp($sumAssets) }}</div>
-                        <div class="kpi-foot">Kas/Bank + Persediaan + Piutang</div>
+                        <div class="kpi-foot">{{ $hasReceivables ? 'Kas/Bank + Persediaan + Piutang' : 'Kas/Bank + Aset Lain + Persediaan' }}</div>
                     </div>
                     <div class="kpi">
                         <div class="kpi-label">Total Utang Awal</div>
                         <div class="kpi-value text-orange-600">{{ rp($sumPayables) }}</div>
                         <div class="kpi-foot">Sisa belum lunas: {{ rp($lockedPayables->sum(fn ($i) => $i->remainingAmount())) }}</div>
                     </div>
-                    <div class="kpi">
-                        <div class="kpi-label">Total Piutang Awal</div>
-                        <div class="kpi-value text-sky-700">{{ rp($lockedReceivables->sum('amount')) }}</div>
-                        <div class="kpi-foot">Sisa belum diterima: {{ rp($lockedReceivables->sum(fn ($i) => $i->remainingAmount())) }}</div>
-                    </div>
+                    @if ($hasReceivables)
+                        <div class="kpi">
+                            <div class="kpi-label">Total Piutang Awal</div>
+                            <div class="kpi-value text-sky-700">{{ rp($lockedReceivables->sum('amount')) }}</div>
+                            <div class="kpi-foot">Sisa belum diterima: {{ rp($lockedReceivables->sum(fn ($i) => $i->remainingAmount())) }}</div>
+                        </div>
+                    @endif
                     <div class="kpi">
                         <div class="kpi-label">Modal Awal Penyeimbang</div>
                         <div class="kpi-value">{{ rp($balancingModal) }}</div>
@@ -432,55 +408,55 @@
                     </div>
                 </div>
 
-                {{-- Daftar Piutang Awal & Aksi Penerimaan --}}
-                <div class="card">
-                    <div class="card-header"><h3 class="card-title">Daftar Piutang Usaha Awal &amp; Penerimaan</h3></div>
-                    <div class="table-wrap">
-                        <table class="table">
-                            <thead>
-                                <tr>
-                                    <th>Pelanggan</th>
-                                    <th>No. Nota Lama</th>
-                                    <th>Jatuh Tempo</th>
-                                    <th class="text-right">Nominal Awal</th>
-                                    <th class="text-right">Sudah Diterima</th>
-                                    <th class="text-right">Sisa Piutang</th>
-                                    <th class="text-center">Status</th>
-                                    <th class="text-right">Aksi</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @forelse ($lockedReceivables as $item)
-                                    @php $rem = $item->remainingAmount(); @endphp
+                {{-- Daftar Piutang Awal & Aksi Penerimaan (hanya tampil jika ada data piutang lama) --}}
+                @if ($hasReceivables)
+                    <div class="card">
+                        <div class="card-header"><h3 class="card-title">Daftar Piutang Usaha Awal &amp; Penerimaan</h3></div>
+                        <div class="table-wrap">
+                            <table class="table">
+                                <thead>
                                     <tr>
-                                        <td class="font-bold">{{ $item->counterparty_name }}</td>
-                                        <td class="font-mono text-xs">{{ $item->reference_number ?: '—' }}</td>
-                                        <td>{{ $item->due_date ? $item->due_date->format('d/m/Y') : '—' }}</td>
-                                        <td class="num">{{ rp($item->amount) }}</td>
-                                        <td class="num text-emerald-700">{{ rp($item->paid_amount) }}</td>
-                                        <td class="num font-bold {{ $rem > 0 ? 'text-sky-700' : 'text-slate-400' }}">{{ rp($rem) }}</td>
-                                        <td class="text-center">
-                                            <span class="badge {{ $item->isSettled() ? 'badge-green' : ((float) $item->paid_amount > 0 ? 'badge-orange' : 'badge-blue') }}">{{ $item->paymentStatusLabel() }}</span>
-                                        </td>
-                                        <td class="text-right">
-                                            @if ($rem > 0)
-                                                <button type="button"
-                                                        @click="openSettle({{ $item->id }}, @js('Terima Piutang Awal · ' . $item->counterparty_name), {{ $rem }})"
-                                                        class="btn btn-primary btn-sm">
-                                                    Terima Pembayaran
-                                                </button>
-                                            @else
-                                                <span class="text-xs text-slate-400">Lunas</span>
-                                            @endif
-                                        </td>
+                                        <th>Pelanggan</th>
+                                        <th>No. Nota Lama</th>
+                                        <th>Jatuh Tempo</th>
+                                        <th class="text-right">Nominal Awal</th>
+                                        <th class="text-right">Sudah Diterima</th>
+                                        <th class="text-right">Sisa Piutang</th>
+                                        <th class="text-center">Status</th>
+                                        <th class="text-right">Aksi</th>
                                     </tr>
-                                @empty
-                                    <tr><td colspan="8" class="py-6 text-center text-slate-500">Tidak ada piutang usaha awal.</td></tr>
-                                @endforelse
-                            </tbody>
-                        </table>
+                                </thead>
+                                <tbody>
+                                    @foreach ($lockedReceivables as $item)
+                                        @php $rem = $item->remainingAmount(); @endphp
+                                        <tr>
+                                            <td class="font-bold">{{ $item->counterparty_name }}</td>
+                                            <td class="font-mono text-xs">{{ $item->reference_number ?: '—' }}</td>
+                                            <td>{{ $item->due_date ? $item->due_date->format('d/m/Y') : '—' }}</td>
+                                            <td class="num">{{ rp($item->amount) }}</td>
+                                            <td class="num text-emerald-700">{{ rp($item->paid_amount) }}</td>
+                                            <td class="num font-bold {{ $rem > 0 ? 'text-sky-700' : 'text-slate-400' }}">{{ rp($rem) }}</td>
+                                            <td class="text-center">
+                                                <span class="badge {{ $item->isSettled() ? 'badge-green' : ((float) $item->paid_amount > 0 ? 'badge-orange' : 'badge-blue') }}">{{ $item->paymentStatusLabel() }}</span>
+                                            </td>
+                                            <td class="text-right">
+                                                @if ($rem > 0)
+                                                    <button type="button"
+                                                            @click="openSettle({{ $item->id }}, @js('Terima Piutang Awal · ' . $item->counterparty_name), {{ $rem }})"
+                                                            class="btn btn-primary btn-sm">
+                                                        Terima Pembayaran
+                                                    </button>
+                                                @else
+                                                    <span class="text-xs text-slate-400">Lunas</span>
+                                                @endif
+                                            </td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
-                </div>
+                @endif
 
                 {{-- Arsip Kas/Bank/Aset & Persediaan Awal --}}
                 <div class="grid gap-6 lg:grid-cols-2">
@@ -523,6 +499,14 @@
                                         <tr><td colspan="4" class="py-6 text-center text-slate-500">Tidak ada data.</td></tr>
                                     @endforelse
                                 </tbody>
+                                @if ($lockedInventories->isNotEmpty())
+                                    <tfoot>
+                                        <tr class="border-t-2 border-slate-200 bg-slate-50 font-bold text-gunmetal">
+                                            <td colspan="3" class="text-right text-xs uppercase tracking-wider">Total Keseluruhan Nilai Persediaan Awal</td>
+                                            <td class="num text-teal-700">{{ rp($lockedInventories->sum('amount')) }}</td>
+                                        </tr>
+                                    </tfoot>
+                                @endif
                             </table>
                         </div>
                     </div>
@@ -535,9 +519,9 @@
                 </div>
             @endif
 
-            {{-- Modal Pelunasan Utang / Penerimaan Piutang Awal --}}
+            {{-- Modal Pelunasan Utang Awal --}}
             <div x-cloak x-show="settleOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @keydown.escape.window="settleOpen = false">
-                <div class="w-full max-w-md rounded-lg border border-slate-200 bg-white shadow-xl" @click.outside="settleOpen = false">
+                <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl" @click.outside="settleOpen = false">
                     <div class="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
                         <h3 class="text-sm font-bold uppercase tracking-wider text-gunmetal" x-text="settleTitle"></h3>
                         <button type="button" @click="settleOpen = false" class="text-lg font-bold text-slate-400 hover:text-slate-700">&times;</button>

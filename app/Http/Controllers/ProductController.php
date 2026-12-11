@@ -43,7 +43,7 @@ class ProductController extends Controller
 
     public function show(Request $request, Product $product)
     {
-        $product->load(['baseUnit', 'units.unit', 'batches.goodsReceipt.purchaseOrder', 'batches.writtenOffBy']);
+        $product->load(['baseUnit', 'units.unit', 'batches.goodsReceipt.purchaseOrder', 'batches.writtenOffBy', 'updater']);
         $from = $request->date('from')?->toDateString();
         $to = $request->date('to')?->toDateString();
 
@@ -100,12 +100,12 @@ class ProductController extends Controller
         );
 
         return redirect()->route('products.show', $product)
-            ->with('success', "Write-off FIFO {$product->name} sebanyak {$data['qty']} {$product->baseUnit?->name} berhasil dicatat.");
+            ->with('success', "Write-off {$product->name} sebanyak {$data['qty']} {$product->baseUnit?->name} berhasil dicatat.");
     }
 
     public function edit(Product $product)
     {
-        $product->load(['baseUnit', 'units.unit']);
+        $product->load(['baseUnit', 'units.unit', 'updater']);
 
         return view('products.form', [
             'product' => $product,

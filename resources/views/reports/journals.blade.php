@@ -15,7 +15,7 @@
         <div class="card-header bg-slate-50 no-print">
             <form method="GET" action="{{ route('reports.journals') }}" class="flex flex-wrap gap-3 items-end w-full">
                 @include('reports.partials.period-filter', ['period' => $period])
-                <div class="flex-1 min-w-[200px]">
+                <div class="w-full flex-1 min-w-[200px]">
                     <label class="label">Pencarian Jurnal / Keterangan</label>
                     <input type="text" name="q" value="{{ request('q') }}" placeholder="Contoh: JU-2026 / OB-2026..." class="input">
                 </div>
@@ -74,6 +74,12 @@
                                     <span class="badge badge-orange ml-2" title="Pembalik dari jurnal {{ $journal->reversalOf->journal_number }}">Reversal</span>
                                 @endif
                                 <div class="text-xs font-bold text-gunmetal mt-1.5">{{ $journal->description }}</div>
+                                <div class="mt-0.5 text-[11px] text-slate-400">
+                                    Dibuat oleh {{ $journal->creator?->name ?? 'Sistem' }}
+                                    @if ($journal->created_at)
+                                        ({{ $journal->created_at->format('d/m/Y H:i') }})
+                                    @endif
+                                </div>
                             </td>
                             <td class="border-b-0 pb-0"></td>
                             <td class="border-b-0 pb-0"></td>

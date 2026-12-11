@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Account;
+use App\Models\AuditLog;
 use App\Models\GoodsReceipt;
 use App\Models\Journal;
 use App\Models\OpeningBalanceItem;
@@ -418,8 +419,23 @@ class OpeningBalanceService
                 'journal_id' => $journal->id,
                 'locked_at' => $now,
                 'locked_by' => $lockerId,
+                'updated_by' => $lockerId,
                 'updated_at' => $now,
             ]);
+
+            AuditLog::record(
+                'locked',
+                $journal,
+                "Kunci Saldo Awal ({$journal->journal_number}) cut-off {$resolvedCutoff}",
+                ['status' => 'draft'],
+                [
+                    'status' => 'locked',
+                    'cutoff_date' => $resolvedCutoff,
+                    'journal_number' => $journal->journal_number,
+                    'items_count' => $items->count(),
+                ],
+                $lockerId,
+            );
 
             return $journal;
         });
@@ -471,8 +487,12 @@ class OpeningBalanceService
                 }
             }
 
-            $item->paid_amount = round((float) $item->paid_amount + $amount, 2);
-            $item->save();
+            $oldPaid = round((float) $item->paid_amount, 2);
+            AuditLog::withoutAuditing(function () use ($item, $amount) {
+                $item->paid_amount = round((float) $item->paid_amount + $amount, 2);
+                $item->updated_by = auth()->id();
+                $item->save();
+            });
 
             $cleanNotes = $notes ? trim($notes) : null;
             $refPart = $item->reference_number ? " ({$item->reference_number})" : '';
@@ -481,18 +501,38 @@ class OpeningBalanceService
             if ($item->item_type === 'payable') {
                 $party = $item->supplier?->name ?? 'Supplier';
 
-                return $this->journal->post($date, "Pelunasan utang awal {$party}{$refPart}{$notePart}", [
+                $posted = $this->journal->post($date, "Pelunasan utang awal {$party}{$refPart}{$notePart}", [
                     ['account' => Accounts::UTANG_USAHA, 'debit' => $amount],
                     ['account' => $cashAccount->code, 'credit' => $amount],
                 ], $item);
+
+                AuditLog::record(
+                    'settled',
+                    $item,
+                    "Pelunasan utang awal {$party}{$refPart} sebesar " . rp($amount),
+                    ['paid_amount' => $oldPaid],
+                    ['paid_amount' => (float) $item->paid_amount, 'journal_number' => $posted->journal_number],
+                );
+
+                return $posted;
             }
 
             $party = $item->counterparty_name ?: 'Pelanggan';
 
-            return $this->journal->post($date, "Penerimaan piutang awal {$party}{$refPart}{$notePart}", [
+            $posted = $this->journal->post($date, "Penerimaan piutang awal {$party}{$refPart}{$notePart}", [
                 ['account' => $cashAccount->code, 'debit' => $amount],
                 ['account' => Accounts::PIUTANG_USAHA, 'credit' => $amount],
             ], $item);
+
+            AuditLog::record(
+                'settled',
+                $item,
+                "Penerimaan piutang awal {$party}{$refPart} sebesar " . rp($amount),
+                ['paid_amount' => $oldPaid],
+                ['paid_amount' => (float) $item->paid_amount, 'journal_number' => $posted->journal_number],
+            );
+
+            return $posted;
         });
     }
 }

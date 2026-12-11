@@ -14,7 +14,8 @@
         <div class="flex w-full flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">PO <span class="font-mono text-teal-700">{{ $po->po_number }}</span></h2>
-                <p class="page-subtitle">{{ $po->supplier->name }} · dipesan {{ $po->order_date->format('d/m/Y') }} oleh {{ $po->creator->name ?? '-' }}</p>
+                <p class="page-subtitle">{{ $po->supplier->name }} · dipesan {{ $po->order_date->format('d/m/Y') }}</p>
+                <x-audit-meta :model="$po" class="mt-1" />
             </div>
             <a href="{{ route('purchase-orders.index') }}" class="btn btn-secondary">Kembali</a>
         </div>
@@ -65,7 +66,16 @@
         @endif
     </div>
 
-    <div class="grid gap-6 lg:grid-cols-3">
+    <div class="grid gap-6 lg:grid-cols-3" x-data="{
+        proofOpen: false,
+        proofUrl: '',
+        proofTitle: '',
+        openProof(url, title) {
+            this.proofUrl = url;
+            this.proofTitle = title;
+            this.proofOpen = true;
+        }
+    }">
         <div class="space-y-6 lg:col-span-2">
             {{-- Item --}}
             <div class="card">
@@ -112,14 +122,15 @@
 
             {{-- Riwayat penerimaan --}}
             <div class="card">
-                <div class="card-header"><h3 class="card-title">Riwayat Penerimaan (GR &amp; Batch FIFO)</h3></div>
+                <div class="card-header"><h3 class="card-title">Riwayat Penerimaan (GR)</h3></div>
                 <div class="card-body space-y-4">
                     @forelse ($po->receipts as $gr)
                         <div class="rounded-lg border border-slate-200 p-4">
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <div class="font-mono text-sm font-bold text-teal-700">{{ $gr->gr_number }}</div>
-                                <div class="text-xs text-slate-500">{{ $gr->receipt_date->format('d/m/Y') }} · {{ $gr->receiver->name ?? '-' }}</div>
+                                <div class="text-xs text-slate-500">{{ $gr->receipt_date->format('d/m/Y') }}</div>
                             </div>
+                            <x-audit-meta :model="$gr" :creator="$gr->receiver" class="mt-1" />
                             <ul class="mt-2 space-y-1 text-sm">
                                 @foreach ($gr->items as $gi)
                                     @php
@@ -203,6 +214,7 @@
                                 @if ($ret->resolved_at)
                                     <p class="mt-1 text-xs text-emerald-700">Diselesaikan {{ $ret->resolved_at->format('d/m/Y H:i') }} oleh {{ $ret->resolver->name ?? '-' }}</p>
                                 @endif
+                                <x-audit-meta :model="$ret" class="mt-1.5" />
 
                                 @if ($isPending)
                                     <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-amber-200 pt-3">
@@ -278,9 +290,8 @@
                                 </select>
                             </div>
                             <div>
-                                <label class="label" for="proof">Bukti Pembayaran (Opsional)</label>
-                                <input id="proof" type="file" name="proof" accept=".jpg,.jpeg,.png,.pdf" class="input text-xs file:mr-3 file:rounded file:border-0 file:bg-slate-100 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-200">
-                                <p class="hint">Format: JPG, PNG, atau PDF (maks. 2 MB).</p>
+                                <label class="label">Bukti Pembayaran (Opsional)</label>
+                                <x-proof-upload name="proof" accept="image/*,.pdf" :required="false" :paste-global="true" hint="JPG, PNG, WebP, atau PDF (maks. 2 MB). Mendukung Ctrl+V, Drag & Drop, atau Kamera/Galeri." />
                             </div>
                             <div>
                                 <label class="label" for="pay_notes">Catatan</label>
@@ -302,10 +313,26 @@
                                 <div class="text-xs text-slate-500">{{ $pay->payment_date->format('d/m/Y') }} · {{ $pay->account->name ?? '-' }}</div>
                                 @if ($pay->notes) <div class="text-xs italic text-slate-500">“{{ $pay->notes }}”</div> @endif
                                 @if ($pay->proof_path)
-                                    <a href="{{ \Illuminate\Support\Facades\Storage::disk('public')->url($pay->proof_path) }}" target="_blank" class="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-teal-600 hover:underline">
-                                        Lihat Bukti
-                                    </a>
+                                    @php
+                                        $payProofUrl = \Illuminate\Support\Facades\Storage::disk('public')->url($pay->proof_path);
+                                        $isPdfProof = str_ends_with(strtolower($pay->proof_path), '.pdf');
+                                    @endphp
+                                    @if ($isPdfProof)
+                                        <a href="{{ $payProofUrl }}" target="_blank" class="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-teal-600 hover:underline">
+                                            Lihat Bukti (PDF)
+                                        </a>
+                                    @else
+                                        <div class="mt-1 flex items-center gap-2">
+                                            <button type="button"
+                                                    @click="openProof(@js($payProofUrl), @js('Bukti Pembayaran ' . $pay->payment_number))"
+                                                    class="inline-flex items-center gap-1 text-xs font-semibold text-teal-600 hover:underline">
+                                                Lihat Bukti
+                                            </button>
+                                            <a href="{{ $payProofUrl }}" target="_blank" class="text-[11px] text-slate-400 hover:underline">({{ basename($pay->proof_path) }})</a>
+                                        </div>
+                                    @endif
                                 @endif
+                                <x-audit-meta :model="$pay" class="mt-1" />
                             </div>
                             <div class="num font-bold text-emerald-700">{{ rp($pay->amount) }}</div>
                         </div>
@@ -321,6 +348,23 @@
                     <div class="card-body text-sm text-slate-600">{{ $po->notes }}</div>
                 </div>
             @endif
+        </div>
+
+        {{-- Lightbox Preview Bukti Pembayaran Supplier --}}
+        <div x-cloak x-show="proofOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" @keydown.escape.window="proofOpen = false">
+            <div class="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-2xl" @click.outside="proofOpen = false">
+                <div class="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3.5">
+                    <h3 class="text-sm font-bold text-gunmetal" x-text="proofTitle"></h3>
+                    <button type="button" @click="proofOpen = false" class="text-lg font-bold text-slate-400 hover:text-slate-700">&times;</button>
+                </div>
+                <div class="p-5 bg-slate-100 text-center">
+                    <img :src="proofUrl" alt="Bukti pembayaran supplier" class="mx-auto max-h-[68vh] rounded border border-slate-200 bg-white object-contain shadow">
+                </div>
+                <div class="flex justify-between items-center border-t border-slate-200 bg-white px-5 py-3">
+                    <a :href="proofUrl" target="_blank" class="text-xs font-semibold text-teal-600 hover:underline">Buka di Tab Baru &rarr;</a>
+                    <button type="button" @click="proofOpen = false" class="btn btn-secondary btn-sm">Tutup</button>
+                </div>
+            </div>
         </div>
     </div>
 </x-app-layout>

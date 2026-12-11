@@ -1,6 +1,6 @@
 <x-app-layout>
     <x-slot name="header">
-        <div class="flex justify-between items-center w-full">
+        <div class="flex w-full flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">{{ $supplier->exists ? 'Edit Supplier' : 'Tambah Supplier Baru' }}</h2>
                 <p class="page-subtitle">{{ $supplier->exists ? 'Ubah informasi data supplier.' : 'Masukkan informasi supplier baru ke dalam sistem.' }}</p>
@@ -8,6 +8,12 @@
             <a href="{{ route('suppliers.index') }}" class="btn btn-secondary">Batal & Kembali</a>
         </div>
     </x-slot>
+
+    @if ($supplier->exists)
+        <div class="mb-4 max-w-2xl">
+            <x-audit-meta :model="$supplier" />
+        </div>
+    @endif
 
     <div class="card max-w-2xl">
         <div class="card-header">

@@ -97,7 +97,8 @@ class DatabaseSeeder extends Seeder
         ]);
 
         // Saat dijalankan melalui `php artisan migrate:fresh --seed` di lingkungan lokal/demo,
-        // langsung isi skenario demo ringkas Okt–Des 2026 (dilewati saat PHPUnit agar unit test mulai dari database bersih).
+        // langsung isi skenario demo padat (Saldo Awal 30 Nov 2026 + Transaksi 1–13 Des 2026).
+        // Dilewati saat PHPUnit agar unit test mulai dari database bersih.
         if (! app()->runningUnitTests()) {
             $this->call(FullYear2026Seeder::class);
         }

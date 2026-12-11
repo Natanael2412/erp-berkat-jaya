@@ -1,6 +1,6 @@
 <x-app-layout>
     <x-slot name="header">
-        <div class="flex w-full items-center justify-between gap-3">
+        <div class="flex w-full flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">Retur ke Supplier · <span class="font-mono text-teal-700">{{ $po->po_number }}</span></h2>
                 <p class="page-subtitle">{{ $po->supplier->name }} · pilih satuan retur, batch/GR asal, dan cara penyelesaian (Potong Utang / Refund / Tukar Barang 1:1).</p>
@@ -21,9 +21,9 @@
             <div class="card-header flex-wrap">
                 <h3 class="card-title">Barang yang Diretur</h3>
                 @if ($po->receipts->isNotEmpty())
-                    <div class="flex items-center gap-2">
+                    <div class="flex w-full sm:w-auto flex-wrap items-center gap-2">
                         <label class="text-xs font-semibold text-slate-600" for="goods_receipt_id">Filter GR Asal:</label>
-                        <select id="goods_receipt_id" name="goods_receipt_id" x-model="selectedGr" class="input w-56 text-xs">
+                        <select id="goods_receipt_id" name="goods_receipt_id" x-model="selectedGr" class="input w-full sm:w-56 text-xs">
                             <option value="">Semua GR pada PO ini</option>
                             @foreach ($po->receipts as $gr)
                                 <option value="{{ $gr->id }}">{{ $gr->gr_number }} ({{ $gr->receipt_date->format('d/m/Y') }})</option>

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AccountController;
+use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\LandingController;
 use App\Http\Controllers\ManualJournalController;
@@ -52,6 +53,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('payables', [ReportController::class, 'payables'])->name('reports.payables');
 
         Route::resource('users', UserController::class)->except(['show', 'destroy']);
+        Route::get('audit-logs', [AuditLogController::class, 'index'])->name('audit-logs.index');
     });
 
     // ===== Owner & Admin Persediaan: operasional =====
@@ -75,6 +77,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('sales', [SaleController::class, 'index'])->name('sales.index');
         Route::get('sales/{sale}', [SaleController::class, 'show'])->name('sales.show');
         Route::get('sales/{sale}/invoice', [SaleController::class, 'invoice'])->name('sales.invoice');
+        Route::post('sales/{sale}/payment-proof', [SaleController::class, 'uploadProof'])->name('sales.upload-proof');
     });
 
     // ===== Kasir & Owner: POS =====

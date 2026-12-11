@@ -7,6 +7,7 @@ use App\Models\Journal;
 use App\Models\JournalLine;
 use App\Models\OpeningBalanceItem;
 use App\Models\PurchaseOrder;
+use App\Models\Supplier;
 use App\Services\ReportService;
 use App\Support\Accounts;
 use Dompdf\Dompdf;
@@ -78,7 +79,7 @@ class ReportController extends Controller
             ]);
         }
 
-        $journals = (clone $base)->with(['lines.account', 'reversalOf'])
+        $journals = (clone $base)->with(['lines.account', 'reversalOf', 'creator'])
             ->orderBy('journal_date')->orderBy('id')
             ->paginate(30)->withQueryString();
 
@@ -296,16 +297,65 @@ class ReportController extends Controller
         return view('reports.balance-sheet', $viewData);
     }
 
-    /** Buku Utang Supplier: daftar PO terbuka + sisa Utang Awal terkunci + rekonsiliasi akun 2-1100. */
+    /** Buku Utang Supplier: daftar PO terbuka + sisa Utang Awal terkunci + pencarian & filter supplier + rekonsiliasi akun 2-1100. */
     public function payables(Request $request)
     {
-        $openPos = PurchaseOrder::with(['supplier', ...PurchaseOrder::SUMMARY_RELATIONS])
+        $q = trim((string) $request->input('q', ''));
+        $qLower = mb_strtolower($q);
+        $supplierId = $request->filled('supplier_id') ? (int) $request->input('supplier_id') : null;
+        $isFiltered = $q !== '' || $supplierId !== null;
+
+        $allOpenPos = PurchaseOrder::with(['supplier', ...PurchaseOrder::SUMMARY_RELATIONS])
             ->where('status', '!=', 'cancelled')
             ->orderByDesc('order_date')
             ->orderByDesc('id')
             ->get()
             ->filter(fn (PurchaseOrder $po) => $po->outstandingAmount() > 0.005)
             ->values();
+
+        $allOpeningPayables = OpeningBalanceItem::with('supplier')
+            ->where('status', 'locked')
+            ->where('item_type', 'payable')
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (OpeningBalanceItem $ob) => $ob->remainingAmount() > 0.005)
+            ->values();
+
+        $unfilteredOutstanding = round(
+            $allOpenPos->sum(fn (PurchaseOrder $po) => $po->outstandingAmount())
+            + $allOpeningPayables->sum(fn (OpeningBalanceItem $ob) => $ob->remainingAmount()),
+            2,
+        );
+
+        $openPos = $allOpenPos->filter(function (PurchaseOrder $po) use ($supplierId, $qLower) {
+            if ($supplierId !== null && (int) $po->supplier_id !== $supplierId) {
+                return false;
+            }
+            if ($qLower !== '') {
+                $haystack = mb_strtolower(
+                    ($po->po_number ?? '') . ' ' . ($po->supplier?->name ?? '') . ' ' . ($po->supplier?->code ?? '')
+                );
+
+                return str_contains($haystack, $qLower);
+            }
+
+            return true;
+        })->values();
+
+        $openingPayables = $allOpeningPayables->filter(function (OpeningBalanceItem $ob) use ($supplierId, $qLower) {
+            if ($supplierId !== null && (int) $ob->supplier_id !== $supplierId) {
+                return false;
+            }
+            if ($qLower !== '') {
+                $haystack = mb_strtolower(
+                    ($ob->reference_number ?? '') . ' ' . ($ob->supplier?->name ?? '') . ' ' . ($ob->supplier?->code ?? '')
+                );
+
+                return str_contains($haystack, $qLower);
+            }
+
+            return true;
+        })->values();
 
         $suppliers = $openPos->groupBy('supplier_id')->map(function ($pos) {
             $supplier = $pos->first()->supplier;
@@ -320,14 +370,6 @@ class ReportController extends Controller
             ];
         })->sortByDesc('outstanding_total')->values();
 
-        $openingPayables = OpeningBalanceItem::with('supplier')
-            ->where('status', 'locked')
-            ->where('item_type', 'payable')
-            ->orderBy('id')
-            ->get()
-            ->filter(fn (OpeningBalanceItem $ob) => $ob->remainingAmount() > 0.005)
-            ->values();
-
         $obPayableTotal = round((float) $openingPayables->sum('amount'), 2);
         $obPaidTotal = round((float) $openingPayables->sum('paid_amount'), 2);
         $obOutstandingTotal = round($openingPayables->sum(fn (OpeningBalanceItem $ob) => $ob->remainingAmount()), 2);
@@ -336,6 +378,7 @@ class ReportController extends Controller
         $totalPaid = round($suppliers->sum('paid_total') + $obPaidTotal, 2);
         $totalOutstanding = round($suppliers->sum('outstanding_total') + $obOutstandingTotal, 2);
         $ledgerPayableBalance = round(Account::where('code', Accounts::UTANG_USAHA)->first()?->balance() ?? 0.0, 2);
+        $allSuppliers = Supplier::orderBy('name')->get();
 
         if ($request->query('export') === 'csv') {
             $rows = [];
@@ -396,6 +439,11 @@ class ReportController extends Controller
         $viewData = [
             'suppliers' => $suppliers,
             'openingPayables' => $openingPayables,
+            'allSuppliers' => $allSuppliers,
+            'q' => $q,
+            'supplierId' => $supplierId,
+            'isFiltered' => $isFiltered,
+            'unfilteredOutstanding' => $unfilteredOutstanding,
             'totalPayable' => $totalPayable,
             'totalPaid' => $totalPaid,
             'totalOutstanding' => $totalOutstanding,

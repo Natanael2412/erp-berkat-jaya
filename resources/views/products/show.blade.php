@@ -6,17 +6,21 @@
     @endphp
 
     <x-slot name="header">
-        <div class="flex w-full items-center justify-between gap-3">
+        <div class="flex w-full flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">{{ $product->name }}</h2>
-                <p class="page-subtitle"><span class="font-mono">{{ $product->sku }}</span> · Unified Batch FIFO, Kartu Stok &amp; HPP Rata-rata</p>
+                <p class="page-subtitle"><span class="font-mono">{{ $product->sku }}</span> · Monitoring Stok, Kartu Stok &amp; HPP Rata-rata</p>
             </div>
-            <div class="flex gap-2 no-print">
+            <div class="flex flex-wrap gap-2 no-print">
                 <a href="{{ route('products.edit', $product) }}" class="btn btn-dark">Edit Produk</a>
                 <a href="{{ route('products.index') }}" class="btn btn-secondary">Kembali</a>
             </div>
         </div>
     </x-slot>
+
+    <div class="mb-4">
+        <x-audit-meta :model="$product" />
+    </div>
 
     <div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div class="kpi">
@@ -79,19 +83,19 @@
         </div>
     </div>
 
-    {{-- Unified Product Batches (FIFO) & Write-Off --}}
+    {{-- Detail Batch & Write-Off --}}
     <div class="mb-6 card" x-data="{
         modalOpen: false,
-        fifoModalOpen: false,
+        productWoModalOpen: false,
         batchSku: '',
         maxQty: 1,
         qty: 1,
         writeOffDate: '{{ today()->toDateString() }}',
         reason: '',
         actionUrl: '',
-        fifoQty: 1,
-        fifoDate: '{{ today()->toDateString() }}',
-        fifoReason: '',
+        productWoQty: 1,
+        productWoDate: '{{ today()->toDateString() }}',
+        productWoReason: '',
         openWriteOff(id, sku, availableQty) {
             this.batchSku = sku;
             this.maxQty = availableQty;
@@ -105,14 +109,14 @@
         <div class="card-header flex-wrap">
             <div>
                 <h3 class="card-title">
-                    {{ $isCable ? 'Daftar Entitas Stok Rol Fisik (Batch / SKU Terpisah)' : 'Daftar Batch Persediaan (Unified FIFO)' }}
+                    {{ $isCable ? 'Detail Batch · Daftar Rol Fisik' : 'Detail Batch' }}
                 </h3>
             </div>
-            <div class="flex items-center gap-2 no-print">
+            <div class="flex flex-wrap items-center gap-2 no-print">
                 <span class="badge badge-teal">{{ $product->batches->where('status', 'active')->where('remaining_qty', '>', 0)->count() }} Batch Aktif</span>
                 @if (! $isCable && $available > 0)
-                    <button type="button" @click="fifoModalOpen = true" class="btn btn-danger btn-sm" id="btn-writeoff-fifo">
-                        Write-off Stok (Auto-FIFO)
+                    <button type="button" @click="productWoModalOpen = true" class="btn btn-danger btn-sm" id="btn-writeoff-product">
+                        Write-off Stok
                     </button>
                 @endif
             </div>
@@ -208,7 +212,7 @@
         {{-- Modal Write-off Batch (Kabel Rol) --}}
         @if ($isCable)
             <div x-cloak x-show="modalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @keydown.escape.window="modalOpen = false">
-                <div class="w-full max-w-md rounded-lg bg-white shadow-xl border border-slate-200" @click.outside="modalOpen = false">
+                <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl" @click.outside="modalOpen = false">
                     <div class="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
                         <h3 class="text-sm font-bold uppercase tracking-wider text-gunmetal">Write-off Rol <span class="font-mono text-red-600" x-text="batchSku"></span></h3>
                         <button type="button" @click="modalOpen = false" class="text-slate-400 hover:text-slate-700 text-lg font-bold">&times;</button>
@@ -237,32 +241,32 @@
             </div>
         @endif
 
-        {{-- Modal Write-off Auto-FIFO (Non-Kabel) --}}
+        {{-- Modal Write-off Stok (Non-Kabel) --}}
         @unless ($isCable)
-            <div x-cloak x-show="fifoModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @keydown.escape.window="fifoModalOpen = false">
-                <div class="w-full max-w-md rounded-lg bg-white shadow-xl border border-slate-200" @click.outside="fifoModalOpen = false">
+            <div x-cloak x-show="productWoModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @keydown.escape.window="productWoModalOpen = false">
+                <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl" @click.outside="productWoModalOpen = false">
                     <div class="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-                        <h3 class="text-sm font-bold uppercase tracking-wider text-gunmetal">Write-off Auto-FIFO · {{ $product->sku }}</h3>
-                        <button type="button" @click="fifoModalOpen = false" class="text-slate-400 hover:text-slate-700 text-lg font-bold">&times;</button>
+                        <h3 class="text-sm font-bold uppercase tracking-wider text-gunmetal">Write-off Stok · {{ $product->sku }}</h3>
+                        <button type="button" @click="productWoModalOpen = false" class="text-slate-400 hover:text-slate-700 text-lg font-bold">&times;</button>
                     </div>
                     <form method="POST" action="{{ route('products.write-off', $product) }}" class="p-5 space-y-4">
                         @csrf
                         <div>
-                            <label class="label" for="fifo_qty">Qty Write-off ({{ $product->baseUnit->name }}) <span class="text-red-500">*</span></label>
-                            <input id="fifo_qty" type="number" name="qty" x-model.number="fifoQty" min="1" max="{{ max(1, $available) }}" step="1" class="input num" required>
-                            <p class="hint">Maksimal stok tersedia: <strong class="font-mono">{{ $available }}</strong> {{ $product->baseUnit->name }} (melewati stok karantina). Pemotongan dilakukan otomatis dari batch tertua (FIFO).</p>
+                            <label class="label" for="product_wo_qty">Qty Write-off ({{ $product->baseUnit->name }}) <span class="text-red-500">*</span></label>
+                            <input id="product_wo_qty" type="number" name="qty" x-model.number="productWoQty" min="1" max="{{ max(1, $available) }}" step="1" class="input num" required>
+                            <p class="hint">Maksimal stok tersedia: <strong class="font-mono">{{ $available }}</strong> {{ $product->baseUnit->name }} (melewati stok karantina). Pemotongan dilakukan otomatis dari batch tertua.</p>
                         </div>
                         <div>
-                            <label class="label" for="fifo_date">Tanggal Write-off <span class="text-red-500">*</span></label>
-                            <input id="fifo_date" type="date" name="write_off_date" x-model="fifoDate" max="{{ today()->toDateString() }}" class="input" required>
+                            <label class="label" for="product_wo_date">Tanggal Write-off <span class="text-red-500">*</span></label>
+                            <input id="product_wo_date" type="date" name="write_off_date" x-model="productWoDate" max="{{ today()->toDateString() }}" class="input" required>
                         </div>
                         <div>
-                            <label class="label" for="fifo_reason">Alasan Write-off <span class="text-red-500">*</span></label>
-                            <input id="fifo_reason" type="text" name="reason" x-model="fifoReason" maxlength="255" placeholder="Mis. pecah / rusak di gudang / hilang" class="input" required>
+                            <label class="label" for="product_wo_reason">Alasan Write-off <span class="text-red-500">*</span></label>
+                            <input id="product_wo_reason" type="text" name="reason" x-model="productWoReason" maxlength="255" placeholder="Mis. pecah / rusak di gudang / hilang" class="input" required>
                         </div>
                         <div class="flex justify-end gap-2 pt-2">
-                            <button type="button" @click="fifoModalOpen = false" class="btn btn-secondary">Batal</button>
-                            <button type="submit" class="btn btn-danger" onclick="return confirm('Konfirmasi write-off Auto-FIFO produk ini?');">Simpan Write-off FIFO</button>
+                            <button type="button" @click="productWoModalOpen = false" class="btn btn-secondary">Batal</button>
+                            <button type="submit" class="btn btn-danger" onclick="return confirm('Konfirmasi write-off stok produk ini?');">Simpan Write-off</button>
                         </div>
                     </form>
                 </div>
@@ -273,14 +277,14 @@
     <div class="card">
         <div class="card-header flex-wrap">
             <h3 class="card-title">Kartu Stok</h3>
-            <form method="GET" action="{{ route('products.show', $product) }}" class="flex flex-wrap items-end gap-2 no-print">
-                <div>
+            <form method="GET" action="{{ route('products.show', $product) }}" class="flex w-full sm:w-auto flex-wrap items-end gap-2 no-print">
+                <div class="w-full sm:w-40">
                     <label class="label" for="from">Mulai Tanggal</label>
-                    <input id="from" type="date" name="from" value="{{ $from ?? request('from') }}" class="input w-40">
+                    <input id="from" type="date" name="from" value="{{ $from ?? request('from') }}" class="input w-full">
                 </div>
-                <div>
+                <div class="w-full sm:w-40">
                     <label class="label" for="to">Sampai Tanggal</label>
-                    <input id="to" type="date" name="to" value="{{ $to ?? request('to') }}" class="input w-40">
+                    <input id="to" type="date" name="to" value="{{ $to ?? request('to') }}" class="input w-full">
                 </div>
                 <div class="flex gap-2">
                     <button type="submit" class="btn btn-dark btn-sm">Filter</button>

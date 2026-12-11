@@ -2,28 +2,35 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\DB;
 
 class Sale extends Model
 {
+    use Auditable;
+
     protected $fillable = [
         'invoice_number',
         'sale_date',
         'cashier_id',
         'payment_method',
         'payment_reference',
+        'payment_proof',
+        'payment_proof_uploaded_by',
+        'payment_proof_uploaded_at',
         'amount_paid',
         'status',
         'voided_at',
         'voided_by',
         'void_reason',
+        'updated_by',
     ];
 
     protected $casts = [
         'sale_date' => 'datetime',
         'voided_at' => 'datetime',
+        'payment_proof_uploaded_at' => 'datetime',
         'amount_paid' => 'decimal:2',
     ];
 
@@ -32,6 +39,21 @@ class Sale extends Model
         'transfer' => 'Transfer Bank',
         'qris' => 'QRIS',
     ];
+
+    public function paymentProofUploader()
+    {
+        return $this->belongsTo(User::class, 'payment_proof_uploaded_by');
+    }
+
+    public function requiresPaymentProof(): bool
+    {
+        return in_array($this->payment_method, ['transfer', 'qris'], true);
+    }
+
+    public function hasPaymentProof(): bool
+    {
+        return ! empty($this->payment_proof);
+    }
 
     public function items()
     {

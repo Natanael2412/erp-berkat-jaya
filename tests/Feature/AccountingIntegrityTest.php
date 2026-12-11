@@ -182,7 +182,7 @@ class AccountingIntegrityTest extends TestCase
             route('accounts.index'), route('opening-balances.index'), route('journals.create'),
             route('reports.journals'), route('reports.ledger'), route('reports.trial-balance'),
             route('reports.income-statement'), route('reports.balance-sheet'), route('reports.payables'),
-            route('users.index'), route('users.create'),
+            route('audit-logs.index'), route('users.index'), route('users.create'),
             route('pos.index'), route('pos.receipt', $sale), route('profile.edit'),
         ] as $url) {
             $this->get($url)->assertOk();

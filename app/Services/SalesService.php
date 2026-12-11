@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AuditLog;
 use App\Models\ProductBatch;
 use App\Models\ProductUnit;
 use App\Models\Sale;
@@ -358,12 +359,23 @@ class SalesService
             $original = $sale->journals()->whereNull('reversal_of_id')->firstOrFail();
             $this->journal->reverse($original, $now, "Batal penjualan {$sale->invoice_number}: {$reason}", $sale);
 
-            $sale->update([
-                'status' => 'void',
-                'voided_at' => $now,
-                'voided_by' => auth()->id(),
-                'void_reason' => $reason,
-            ]);
+            AuditLog::withoutAuditing(function () use ($sale, $now, $reason) {
+                $sale->update([
+                    'status' => 'void',
+                    'voided_at' => $now,
+                    'voided_by' => auth()->id(),
+                    'void_reason' => $reason,
+                    'updated_by' => auth()->id(),
+                ]);
+            });
+
+            AuditLog::record(
+                'voided',
+                $sale,
+                "Void penjualan {$sale->invoice_number}: {$reason}",
+                ['status' => 'completed'],
+                ['status' => 'void', 'void_reason' => $reason],
+            );
 
             return $sale;
         });

@@ -3,10 +3,14 @@
 namespace Database\Seeders;
 
 use App\Models\Account;
+use App\Models\AuditLog;
 use App\Models\OpeningBalanceItem;
 use App\Models\Product;
 use App\Models\ProductBatch;
+use App\Models\PurchaseOrder;
+use App\Models\Sale;
 use App\Models\Supplier;
+use App\Models\SupplierPayment;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\JournalService;
@@ -18,18 +22,22 @@ use App\Support\Accounts;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 
 /**
- * Seeder skenario demo ringkas, realistis, dan cepat untuk periode Oktober – Desember 2026:
- *  - Saldo Awal cut-off 30 September 2026 (via OpeningBalanceService::lockOpeningBalance)
- *    termasuk Kas, Bank, Persediaan Awal (batch FIFO), 1 Utang Awal, dan 1 Piutang Awal.
- *  - Transaksi operasional Okt, Nov, Des 2026:
- *      * PO 2-Tier UoM (Dus->Pcs, Box->Pcs, Roll->Meter) & Penerimaan Unified product_batches
- *      * Retur Pembelian 3 metode: debt_cut, refund, replacement (1 selesai + 1 pending_replacement)
- *      * Write-Off Kabel (1 rol sisa) & Write-Off Non-Kabel (Auto-FIFO)
- *      * POS Penjualan (Kabel & Non-Kabel Auto-FIFO, 7 hari terakhir + payment_reference) + 1 Void
- *      * Pelunasan sebagian Utang Awal & Piutang Awal
- *      * Jurnal Umum via Template Cepat (Beban, Transfer Kas-Bank, Prive)
+ * Seeder skenario demo padat & realistis pasca-revisi bimbingan (R8 & R10):
+ *  - Cutoff Saldo Awal: 30 November 2026 (OB-202611-0001, status locked):
+ *      * Kas & Bank, 6 produk Persediaan Awal (batch awal), 2 nota Utang Usaha Awal.
+ *      * Tanpa Piutang Awal (COA 1-1400 Piutang Usaha = Rp 0).
+ *  - Operasional padat 1 – 13 Desember 2026:
+ *      * 4 PO & 4 GR (2-Tier UoM Convert-on-Receive dengan variasi harga beli)
+ *      * 4 Retur Pembelian: debt_cut, refund, replacement selesai, dan 1 pending_replacement aktif (karantina)
+ *      * 4 Pembayaran Supplier (lunas & parsial + bukti PNG dummy) + 2 cicilan Utang Saldo Awal
+ *      * 3 Write-Off Stok: 2 non-kabel Auto-FIFO & 1 kabel rol fisik (written_off)
+ *      * 28 Transaksi POS (cash, transfer, qris, satuan dasar & grosir, lintas batch) termasuk 2 Void
+ *      * Bukti transfer/QRIS PNG dummy untuk mayoritas TF/QRIS + 3 transaksi TF/QRIS tgl 13 Des sengaja tanpa bukti
+ *      * 5 Jurnal Umum bertemplate (expense, transfer, drawing)
+ *      * Audit logs realistis lintas aktor (owner, admin, cashier)
  */
 class FullYear2026Seeder extends Seeder
 {
@@ -45,10 +53,6 @@ class FullYear2026Seeder extends Seeder
 
             return;
         }
-
-        $realNow = Carbon::now();
-        $today = $realNow->copy()->startOfDay();
-        $clamp = fn (string $dateStr): Carbon => Carbon::parse($dateStr)->gt($today) ? $today->copy() : Carbon::parse($dateStr);
 
         $owner = User::where('role', 'owner')->firstOrFail();
         $admin = User::where('role', 'admin')->firstOrFail();
@@ -75,11 +79,10 @@ class FullYear2026Seeder extends Seeder
 
         try {
             // =========================================================================
-            // 1. MASTER PRODUK (2-Tier UoM dengan is_default_purchase, stok awal 0)
+            // 1. MASTER PRODUK (8 Produk Listrik, 2-Tier UoM dengan is_default_purchase)
             // =========================================================================
             Auth::login($owner);
-            $cutoff = $clamp('2026-09-30');
-            Carbon::setTestNow($cutoff->copy()->setTime(8, 0));
+            Carbon::setTestNow(Carbon::parse('2026-11-30 08:00:00'));
 
             $kblNym215 = $products->create([
                 'sku' => 'KBL-NYM-2X15',
@@ -156,11 +159,11 @@ class FullYear2026Seeder extends Seeder
                 'name' => 'Stop Kontak Arde Broco',
                 'base_unit_id' => $u['PCS'],
                 'min_stock' => 15,
-                'base_selling_price' => 22000,
+                'base_selling_price' => 21000,
                 'units' => [[
                     'unit_id' => $u['BOX'],
                     'conversion_factor' => 10,
-                    'selling_price' => 205000,
+                    'selling_price' => 195000,
                     'is_default_purchase' => true,
                 ]],
             ]);
@@ -194,278 +197,356 @@ class FullYear2026Seeder extends Seeder
             ]);
 
             // =========================================================================
-            // 2. SALDO AWAL CUT-OFF 30 SEPTEMBER 2026 (via OpeningBalanceService)
+            // 2. SALDO AWAL CUT-OFF 30 NOVEMBER 2026 (OB-202611-0001, TANPA PIUTANG)
             // =========================================================================
-            $openingBalances->lockOpeningBalance($cutoff->toDateString(), [
+            Carbon::setTestNow(Carbon::parse('2026-11-30 17:00:00'));
+
+            $openingBalances->lockOpeningBalance('2026-11-30', [
                 'assets' => [
-                    ['account_id' => $kasAcc->id, 'amount' => 15_000_000, 'notes' => 'Saldo kas fisik per 30 Sep 2026'],
-                    ['account_id' => $bankAcc->id, 'amount' => 85_000_000, 'notes' => 'Saldo rekening operasional per 30 Sep 2026'],
+                    ['account_id' => $kasAcc->id, 'amount' => 18_000_000, 'notes' => 'Saldo kas fisik toko per 30 Nov 2026'],
+                    ['account_id' => $bankAcc->id, 'amount' => 95_000_000, 'notes' => 'Saldo rekening BCA operasional per 30 Nov 2026'],
                 ],
                 'inventories' => [
                     ['product_id' => $kblNym215->id, 'qty' => 100, 'unit_cost' => 5200, 'notes' => '2 rol awal @ 50m'],
+                    ['product_id' => $kblNym325->id, 'qty' => 100, 'unit_cost' => 8200, 'notes' => '2 rol awal @ 50m'],
                     ['product_id' => $lmp12w->id, 'qty' => 48, 'unit_cost' => 28000, 'notes' => 'Stok awal 2 dus (48 pcs)'],
-                    ['product_id' => $sklBroco->id, 'qty' => 30, 'unit_cost' => 11000, 'notes' => 'Stok awal 3 box (30 pcs)'],
-                    ['product_id' => $mcb6a->id, 'qty' => 24, 'unit_cost' => 45000, 'notes' => 'Stok awal 2 box (24 pcs)'],
-                    ['product_id' => $mcb10a->id, 'qty' => 24, 'unit_cost' => 47000, 'notes' => 'Stok awal 2 box (24 pcs)'],
+                    ['product_id' => $lmp18w->id, 'qty' => 24, 'unit_cost' => 38000, 'notes' => 'Stok awal 2 dus (24 pcs)'],
+                    ['product_id' => $sklBroco->id, 'qty' => 40, 'unit_cost' => 11000, 'notes' => 'Stok awal 4 box (40 pcs)'],
+                    ['product_id' => $mcb6a->id, 'qty' => 24, 'unit_cost' => 44000, 'notes' => 'Stok awal 2 box (24 pcs)'],
                 ],
                 'payables' => [
                     [
                         'supplier_id' => $supSinar->id,
-                        'reference_number' => 'INV-OLD-2026-089',
-                        'due_date' => '2026-10-20',
+                        'reference_number' => 'INV-OLD-2026-101',
+                        'due_date' => '2026-12-18',
                         'amount' => 4_500_000,
-                        'notes' => 'Sisa tagihan nota lama September 2026',
+                        'notes' => 'Sisa tagihan nota lama November 2026',
                     ],
-                ],
-                'receivables' => [
                     [
-                        'counterparty_name' => 'CV Mitra Bangunan Sejahtera',
-                        'reference_number' => 'NOTA-LAMA-041',
-                        'due_date' => '2026-10-25',
+                        'supplier_id' => $supKabel->id,
+                        'reference_number' => 'INV-OLD-2026-108',
+                        'due_date' => '2026-12-22',
                         'amount' => 3_200_000,
-                        'notes' => 'Tagihan proyek instalasi ruko',
+                        'notes' => 'Sisa tagihan kabel rol nota lama',
                     ],
                 ],
+                'receivables' => [], // R10: COA 1-1400 Piutang Usaha wajib Rp 0
             ]);
 
-            $obPayable = OpeningBalanceItem::where('item_type', 'payable')->firstOrFail();
-            $obReceivable = OpeningBalanceItem::where('item_type', 'receivable')->firstOrFail();
+            $obPayables = OpeningBalanceItem::where('item_type', 'payable')->orderBy('id')->get();
+            $obPayableSinar = $obPayables[0];
+            $obPayableKabel = $obPayables[1];
 
             $unitOf = fn (Product $p, string $code) => $p->units()->where('unit_id', $u[$code])->firstOrFail();
 
-            // =========================================================================
-            // 3. OPERASIONAL OKTOBER 2026
-            // =========================================================================
-            // 3a. PO #1 (2-Tier UoM: Dus->Pcs & Roll->Meter) + Penerimaan GR
-            $oct3 = $clamp('2026-10-03');
-            Carbon::setTestNow($oct3->copy()->setTime(9, 0));
-            Auth::login($owner);
+            // Helper untuk attach bukti pembayaran dummy pada Sale (TF/QRIS) + audit log
+            $attachSaleProof = function (Sale $sale, User $uploader, Carbon $uploadedAt) {
+                $filename = "payment-proofs/sales/{$sale->invoice_number}.png";
+                $png = $this->makeDummyProofPng(
+                    strtoupper($sale->payment_method) . ' RECEIPT',
+                    $sale->invoice_number,
+                    $sale->payment_reference ?? '-',
+                    $sale->sale_date->format('d/m/Y H:i'),
+                    'Rp ' . number_format((float) $sale->total(), 0, ',', '.'),
+                );
+                Storage::disk('public')->put($filename, $png);
 
-            $poOct = $purchases->createOrder([
+                $prevTime = Carbon::now();
+                Carbon::setTestNow($uploadedAt);
+                Auth::login($uploader);
+
+                AuditLog::withoutAuditing(function () use ($sale, $filename, $uploader, $uploadedAt) {
+                    $sale->forceFill([
+                        'payment_proof' => $filename,
+                        'payment_proof_uploaded_by' => $uploader->id,
+                        'payment_proof_uploaded_at' => $uploadedAt,
+                        'updated_by' => $uploader->id,
+                    ])->save();
+                });
+
+                AuditLog::record(
+                    'upload_proof',
+                    $sale,
+                    "Upload bukti {$sale->paymentLabel()} untuk {$sale->invoice_number}",
+                    ['payment_proof' => null],
+                    ['payment_proof' => $filename, 'payment_method' => $sale->payment_method],
+                    $uploader->id,
+                );
+
+                Carbon::setTestNow($prevTime);
+            };
+
+            // Helper untuk membuat bukti transfer dummy pada SupplierPayment + audit log
+            $paySupplierWithProof = function (
+                PurchaseOrder $po,
+                string $date,
+                float $amount,
+                Account $account,
+                string $notes,
+                User $actor,
+            ) use ($purchases): SupplierPayment {
+                $slug = strtolower(str_replace(['/', ' '], '-', $po->po_number)) . '-' . str_replace('-', '', $date);
+                $proofPath = "payment-proofs/suppliers/bukti-{$slug}.png";
+                $png = $this->makeDummyProofPng(
+                    'TRANSFER SUPPLIER',
+                    $po->po_number,
+                    $po->supplier->code ?? 'SUP',
+                    Carbon::parse($date)->format('d/m/Y'),
+                    'Rp ' . number_format($amount, 0, ',', '.'),
+                );
+                Storage::disk('public')->put($proofPath, $png);
+
+                Auth::login($actor);
+                $payment = $purchases->pay($po->fresh(), $date, $amount, $account->id, $notes, $proofPath);
+
+                AuditLog::record(
+                    'upload_proof',
+                    $payment,
+                    "Upload bukti pembayaran supplier untuk {$po->po_number}",
+                    ['proof_path' => null],
+                    ['proof_path' => $proofPath, 'amount' => $amount],
+                    $actor->id,
+                );
+
+                return $payment;
+            };
+
+            // =========================================================================
+            // 3. HARI 1 — 1 DESEMBER 2026: PO #1 + GR #1 + 2 Penjualan POS
+            // =========================================================================
+            Auth::login($owner);
+            Carbon::setTestNow(Carbon::parse('2026-12-01 08:30:00'));
+            $po1 = $purchases->createOrder([
                 'supplier_id' => $supPhilips->id,
-                'order_date' => $oct3->toDateString(),
-                'notes' => 'Restok Oktober (2-Tier UoM Dus & Roll)',
+                'order_date' => '2026-12-01',
+                'notes' => 'Restok Lampu LED Philips & Hannochs awal Desember',
                 'items' => [
-                    ['product_unit_id' => $unitOf($lmp12w, 'DUS')->id, 'qty_ordered' => 3, 'unit_price' => 720000], // 72 pcs @ Rp 30.000
-                    ['product_unit_id' => $unitOf($kblNym215, 'ROLL')->id, 'qty_ordered' => 3, 'unit_price' => 275000], // 3 roll @ Rp 5.500/m
+                    ['product_unit_id' => $unitOf($lmp12w, 'DUS')->id, 'qty_ordered' => 4, 'unit_price' => 720000], // 96 pcs @ 30.000
+                    ['product_unit_id' => $unitOf($lmp18w, 'DUS')->id, 'qty_ordered' => 4, 'unit_price' => 480000], // 48 pcs @ 40.000
                 ],
             ]);
-            $poOctItems = $poOct->items()->get()->keyBy('product_unit_id');
+            $po1Items = $po1->items()->get()->keyBy('product_unit_id');
 
-            $oct5 = $clamp('2026-10-05');
-            Carbon::setTestNow($oct5->copy()->setTime(10, 30));
             Auth::login($admin);
-            $grOct = $purchases->receive($poOct, $oct5->toDateString(), [
-                $poOctItems[$unitOf($lmp12w, 'DUS')->id]->id => ['qty_received' => 3, 'qty_rejected' => 0],
-                $poOctItems[$unitOf($kblNym215, 'ROLL')->id]->id => ['qty_received' => 3, 'qty_rejected' => 0],
-            ], 'Penerimaan penuh PO Oktober');
+            Carbon::setTestNow(Carbon::parse('2026-12-01 10:15:00'));
+            $gr1 = $purchases->receive($po1, '2026-12-01', [
+                $po1Items[$unitOf($lmp12w, 'DUS')->id]->id => ['qty_received' => 4, 'qty_rejected' => 0],
+                $po1Items[$unitOf($lmp18w, 'DUS')->id]->id => ['qty_received' => 4, 'qty_rejected' => 0],
+            ], 'Penerimaan penuh PO #1');
 
-            // 3b. Retur #1: Potong Utang (debt_cut) 6 Pcs lampu dari PO #1 (satuan Pcs pada PO satuan Dus)
-            $oct7 = $clamp('2026-10-07');
-            Carbon::setTestNow($oct7->copy()->setTime(11, 0));
+            // POS #1 (Transfer - lintas batch OB 48 @ 28.000 + PO#1 8 @ 30.000)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-01 11:30:00'));
+            $sale01 = $sales->checkout([
+                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 56],
+                ['product_unit_id' => $unitOf($lmp18w, 'PCS')->id, 'qty' => 6],
+            ], 'transfer', 0, 'TRF-BCA-20261201-01');
+            $attachSaleProof($sale01, $admin, Carbon::parse('2026-12-01 17:10:00'));
+
+            // POS #2 (Cash)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-01 15:20:00'));
+            $sales->checkout([
+                ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 8],
+                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 4],
+            ], 'cash', 500_000);
+
+            // =========================================================================
+            // 4. HARI 2 — 2 DESEMBER 2026: Retur #1 (debt_cut) + Jurnal Expense + 2 POS
+            // =========================================================================
+            Auth::login($admin);
+            Carbon::setTestNow(Carbon::parse('2026-12-02 09:30:00'));
             $purchases->returnGoods(
-                $poOct,
-                $oct7->toDateString(),
-                [$poOctItems[$unitOf($lmp12w, 'DUS')->id]->id => 6],
+                $po1,
+                '2026-12-02',
+                [$po1Items[$unitOf($lmp12w, 'DUS')->id]->id => 6],
                 '6 pcs bohlam redup saat tes QC, potong utang PO',
                 [],
                 'debt_cut',
                 null,
-                $grOct->id,
-                [$poOctItems[$unitOf($lmp12w, 'DUS')->id]->id => $unitOf($lmp12w, 'PCS')->id],
+                $gr1->id,
+                [$po1Items[$unitOf($lmp12w, 'DUS')->id]->id => $unitOf($lmp12w, 'PCS')->id],
             );
 
-            // Lunasi PO #1
-            $oct15 = $clamp('2026-10-15');
-            Carbon::setTestNow($oct15->copy()->setTime(14, 0));
-            Auth::login($owner);
-            $purchases->pay($poOct->fresh(), $oct15->toDateString(), $poOct->fresh()->load(PurchaseOrderRelations())->outstandingAmount(), $bankAcc->id, 'Pelunasan PO Oktober');
-
-            // 3c. Pelunasan Sebagian Utang Awal & Piutang Awal (sisanya dibiarkan agar tombol pelunasan tampil di demo)
-            $oct18 = $clamp('2026-10-18');
-            Carbon::setTestNow($oct18->copy()->setTime(10, 0));
-            $openingBalances->settleItem($obPayable, $oct18->toDateString(), $bankAcc->id, 2_500_000, 'Cicilan 1 utang nota lama');
-            $openingBalances->settleItem($obReceivable, $oct18->toDateString(), $bankAcc->id, 2_000_000, 'Penerimaan termin 1 piutang awal');
-
-            // 3d. Penjualan POS Oktober (Non-Kabel Auto-FIFO melintasi batch OB @ 28.000 & batch PO @ 30.000 + Kabel)
-            $oct20 = $clamp('2026-10-20');
-            Carbon::setTestNow($oct20->copy()->setTime(11, 15));
+            // POS #3 (QRIS)
             Auth::login($cashier);
-            $sales->checkout([
-                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 56], // 48 dari OB @ 28.000 + 8 dari PO Oct @ 30.000
-                ['product_unit_id' => $unitOf($kblNym215, 'ROLL')->id, 'qty' => 1],
-            ], 'transfer', 0, 'TRF-20261020-01');
-
-            $oct26 = $clamp('2026-10-26');
-            Carbon::setTestNow($oct26->copy()->setTime(15, 20));
-            $sales->checkout([
+            Carbon::setTestNow(Carbon::parse('2026-12-02 11:00:00'));
+            $sale03 = $sales->checkout([
+                ['product_unit_id' => $unitOf($kblNym325, 'M')->id, 'qty' => 20],
                 ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 12],
-                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 8],
-                ['product_unit_id' => $unitOf($kblNym215, 'M')->id, 'qty' => 25],
-            ], 'cash', 1_000_000);
+            ], 'qris', 0, 'QRIS-20261202-01');
+            $attachSaleProof($sale03, $admin, Carbon::parse('2026-12-02 17:00:00'));
 
-            // 3e. Jurnal Template Cepat: Beban Operasional Oktober
-            $oct28 = $clamp('2026-10-28');
-            Carbon::setTestNow($oct28->copy()->setTime(16, 0));
+            // POS #4 (Cash)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-02 14:40:00'));
+            $sales->checkout([
+                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 6],
+            ], 'cash', 400_000);
+
+            // Template Journal #1: Beban Listrik & Air
             Auth::login($owner);
-            $journal->postTemplate('expense', $oct28->toDateString(), 'Beban listrik, air & operasional toko Oktober 2026', 1_250_000, $expenseAcc, $kasAcc);
+            Carbon::setTestNow(Carbon::parse('2026-12-02 16:30:00'));
+            $journal->postTemplate('expense', '2026-12-02', 'Beban listrik & air ruko Desember 2026', 950_000, $expenseAcc, $kasAcc);
 
             // =========================================================================
-            // 4. OPERASIONAL NOVEMBER 2026
+            // 5. HARI 3 — 3 DESEMBER 2026: Bayar PO #1 Lunas + POS #5 + POS #6 (VOID #1)
             // =========================================================================
-            // 4a. PO #2 (Box->Pcs & Roll->Meter) -> Terima GR -> Bayar Lunas
-            $nov4 = $clamp('2026-11-04');
-            Carbon::setTestNow($nov4->copy()->setTime(9, 0));
+            Carbon::setTestNow(Carbon::parse('2026-12-03 09:45:00'));
+            $po1Out = $po1->fresh()->load(PurchaseOrder::SUMMARY_RELATIONS)->outstandingAmount();
+            $paySupplierWithProof($po1, '2026-12-03', $po1Out, $bankAcc, 'Pelunasan PO #1 Philips', $owner);
+
+            // POS #5 (Transfer - satuan grosir Dus & Roll)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-03 11:20:00'));
+            $sale05 = $sales->checkout([
+                ['product_unit_id' => $unitOf($lmp12w, 'DUS')->id, 'qty' => 1],
+                ['product_unit_id' => $unitOf($kblNym215, 'ROLL')->id, 'qty' => 1],
+            ], 'transfer', 0, 'TRF-MDR-20261203-01');
+            $attachSaleProof($sale05, $owner, Carbon::parse('2026-12-03 17:05:00'));
+
+            // POS #6 -> VOID #1 oleh Owner
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-03 14:15:00'));
+            $saleVoid1 = $sales->checkout([
+                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 4],
+                ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 5],
+            ], 'cash', 400_000);
+
             Auth::login($owner);
-            $poNov = $purchases->createOrder([
+            Carbon::setTestNow(Carbon::parse('2026-12-03 14:50:00'));
+            $sales->void($saleVoid1, 'Pelanggan salah spesifikasi ampere MCB, nota dibatalkan');
+
+            // =========================================================================
+            // 6. HARI 4 — 4 DESEMBER 2026: PO #2 + GR #2 + Update Harga + Write-Off #1 + 2 POS
+            // =========================================================================
+            Auth::login($owner);
+            Carbon::setTestNow(Carbon::parse('2026-12-04 08:45:00'));
+            $po2 = $purchases->createOrder([
                 'supplier_id' => $supBroco->id,
-                'order_date' => $nov4->toDateString(),
-                'notes' => 'Restok November aksesoris Broco & Kabel 3x2.5',
+                'order_date' => '2026-12-04',
+                'notes' => 'Restok aksesoris Broco & MCB Schneider',
                 'items' => [
-                    ['product_unit_id' => $unitOf($sklBroco, 'BOX')->id, 'qty_ordered' => 4, 'unit_price' => 120000], // 40 pcs @ 12.000
-                    ['product_unit_id' => $unitOf($stkBroco, 'BOX')->id, 'qty_ordered' => 4, 'unit_price' => 140000], // 40 pcs @ 14.000
-                    ['product_unit_id' => $unitOf($kblNym325, 'ROLL')->id, 'qty_ordered' => 3, 'unit_price' => 425000], // 3 roll @ 8.500/m
+                    ['product_unit_id' => $unitOf($sklBroco, 'BOX')->id, 'qty_ordered' => 6, 'unit_price' => 120000], // 60 pcs @ 12.000
+                    ['product_unit_id' => $unitOf($stkBroco, 'BOX')->id, 'qty_ordered' => 6, 'unit_price' => 140000], // 60 pcs @ 14.000
+                    ['product_unit_id' => $unitOf($mcb6a, 'BOX')->id, 'qty_ordered' => 4, 'unit_price' => 552000],    // 48 pcs @ 46.000
+                    ['product_unit_id' => $unitOf($mcb10a, 'BOX')->id, 'qty_ordered' => 4, 'unit_price' => 576000],   // 48 pcs @ 48.000
                 ],
             ]);
-            $poNovItems = $poNov->items()->get()->keyBy('product_unit_id');
+            $po2Items = $po2->items()->get()->keyBy('product_unit_id');
 
-            $nov6 = $clamp('2026-11-06');
-            Carbon::setTestNow($nov6->copy()->setTime(10, 0));
             Auth::login($admin);
-            $grNov = $purchases->receive($poNov, $nov6->toDateString(), [
-                $poNovItems[$unitOf($sklBroco, 'BOX')->id]->id => ['qty_received' => 4, 'qty_rejected' => 0],
-                $poNovItems[$unitOf($stkBroco, 'BOX')->id]->id => ['qty_received' => 4, 'qty_rejected' => 0],
-                $poNovItems[$unitOf($kblNym325, 'ROLL')->id]->id => ['qty_received' => 3, 'qty_rejected' => 0],
-            ], 'Penerimaan penuh PO November');
+            Carbon::setTestNow(Carbon::parse('2026-12-04 10:30:00'));
+            $gr2 = $purchases->receive($po2, '2026-12-04', [
+                $po2Items[$unitOf($sklBroco, 'BOX')->id]->id => ['qty_received' => 6, 'qty_rejected' => 0],
+                $po2Items[$unitOf($stkBroco, 'BOX')->id]->id => ['qty_received' => 6, 'qty_rejected' => 0],
+                $po2Items[$unitOf($mcb6a, 'BOX')->id]->id => ['qty_received' => 4, 'qty_rejected' => 0],
+                $po2Items[$unitOf($mcb10a, 'BOX')->id]->id => ['qty_received' => 4, 'qty_rejected' => 0],
+            ], 'Penerimaan penuh PO #2 Broco & Schneider');
 
-            $nov8 = $clamp('2026-11-08');
-            Carbon::setTestNow($nov8->copy()->setTime(13, 0));
+            // Penyesuaian harga jual Stop Kontak Broco (menghasilkan audit log price_changed)
+            Carbon::setTestNow(Carbon::parse('2026-12-04 11:00:00'));
+            $products->update($stkBroco->fresh(), [
+                'sku' => 'STK-BRC-01',
+                'name' => 'Stop Kontak Arde Broco',
+                'min_stock' => 15,
+                'is_active' => true,
+                'base_selling_price' => 22000,
+                'units' => [[
+                    'unit_id' => $u['BOX'],
+                    'conversion_factor' => 10,
+                    'selling_price' => 205000,
+                    'is_default_purchase' => true,
+                ]],
+            ]);
+
+            // Write-Off #1 (Non-Kabel Auto-FIFO): 3 pcs lampu pecah
+            Carbon::setTestNow(Carbon::parse('2026-12-04 13:15:00'));
+            $products->writeOffProductFifo($lmp12w, 3, '3 pcs lampu LED pecah saat penataan rak display', '2026-12-04');
+
+            // POS #7 (QRIS - grosir 1 Dus LMP18W)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-04 14:20:00'));
+            $sale07 = $sales->checkout([
+                ['product_unit_id' => $unitOf($lmp18w, 'DUS')->id, 'qty' => 1],
+                ['product_unit_id' => $unitOf($sklBroco, 'BOX')->id, 'qty' => 1],
+            ], 'qris', 0, 'QRIS-20261204-01');
+            $attachSaleProof($sale07, $admin, Carbon::parse('2026-12-04 17:15:00'));
+
+            // POS #8 (Cash)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-04 16:05:00'));
+            $sales->checkout([
+                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 4],
+                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 2],
+            ], 'cash', 350_000);
+
+            // =========================================================================
+            // 7. HARI 5 — 5 DESEMBER 2026: Bayar PO #2 Lunas + Cicil Utang Awal #1 + Transfer Kas->Bank + 2 POS
+            // =========================================================================
+            Carbon::setTestNow(Carbon::parse('2026-12-05 09:15:00'));
+            $po2Out = $po2->fresh()->load(PurchaseOrder::SUMMARY_RELATIONS)->outstandingAmount();
+            $paySupplierWithProof($po2, '2026-12-05', $po2Out, $bankAcc, 'Pelunasan PO #2 Broco & Schneider', $owner);
+
+            // Pelunasan Cicilan #1 Utang Saldo Awal (SUP-001: 2.5jt dari 4.5jt, sisa 2jt)
+            Carbon::setTestNow(Carbon::parse('2026-12-05 10:00:00'));
+            $openingBalances->settleItem($obPayableSinar, '2026-12-05', $bankAcc->id, 2_500_000, 'Cicilan 1 utang nota lama PT Sinar Listrik');
+
+            // POS #9 (Transfer - grosir 1 Roll KBL-3X25)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-05 11:45:00'));
+            $sale09 = $sales->checkout([
+                ['product_unit_id' => $unitOf($kblNym325, 'ROLL')->id, 'qty' => 1],
+                ['product_unit_id' => $unitOf($stkBroco, 'PCS')->id, 'qty' => 8],
+                ['product_unit_id' => $unitOf($mcb10a, 'PCS')->id, 'qty' => 4],
+            ], 'transfer', 0, 'TRF-BCA-20261205-01');
+            $attachSaleProof($sale09, $admin, Carbon::parse('2026-12-05 17:00:00'));
+
+            // POS #10 (Cash)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-05 15:10:00'));
+            $sales->checkout([
+                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 8],
+                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 8],
+            ], 'cash', 900_000);
+
+            // Template Journal #2: Transfer Setoran Tunai Kas -> Bank
             Auth::login($owner);
-            $purchases->pay($poNov->fresh(), $nov8->toDateString(), $poNov->fresh()->load(PurchaseOrderRelations())->outstandingAmount(), $bankAcc->id, 'Pelunasan PO November');
+            Carbon::setTestNow(Carbon::parse('2026-12-05 16:40:00'));
+            $journal->postTemplate('transfer', '2026-12-05', 'Setoran tunai hasil penjualan dari Kas ke Bank BCA', 4_000_000, $bankAcc, $kasAcc);
 
-            // 4b. Retur #2: Refund Kas/Bank (1 Box Saklar pada PO yang sudah lunas)
-            $nov10 = $clamp('2026-11-10');
-            Carbon::setTestNow($nov10->copy()->setTime(10, 30));
+            // =========================================================================
+            // 8. HARI 6 — 6 DESEMBER 2026: Retur #2 (refund) + Retur #3 (replacement) + 2 POS (potong kabel 42m)
+            // =========================================================================
+            Auth::login($owner);
+            Carbon::setTestNow(Carbon::parse('2026-12-06 09:30:00'));
             $purchases->returnGoods(
-                $poNov,
-                $nov10->toDateString(),
-                [$poNovItems[$unitOf($sklBroco, 'BOX')->id]->id => 1],
-                '1 box saklar retak, supplier transfer refund ke Bank',
+                $po2,
+                '2026-12-06',
+                [$po2Items[$unitOf($sklBroco, 'BOX')->id]->id => 1],
+                '1 box saklar retak, supplier transfer refund ke rekening Bank',
                 [],
                 'refund',
                 $bankAcc->id,
-                $grNov->id,
-                [$poNovItems[$unitOf($sklBroco, 'BOX')->id]->id => $unitOf($sklBroco, 'BOX')->id],
+                $gr2->id,
+                [$po2Items[$unitOf($sklBroco, 'BOX')->id]->id => $unitOf($sklBroco, 'BOX')->id],
             );
 
-            // 4c. Retur #3: Tukar Barang 1:1 (replacement) -> Dikonfirmasi Diterima Pengganti
-            $nov12 = $clamp('2026-11-12');
-            Carbon::setTestNow($nov12->copy()->setTime(11, 0));
             Auth::login($admin);
+            Carbon::setTestNow(Carbon::parse('2026-12-06 10:30:00'));
             $retRepDone = $purchases->returnGoods(
-                $poNov,
-                $nov12->toDateString(),
-                [$poNovItems[$unitOf($stkBroco, 'BOX')->id]->id => 5],
+                $po2,
+                '2026-12-06',
+                [$po2Items[$unitOf($stkBroco, 'BOX')->id]->id => 5],
                 '5 pcs stop kontak klem longgar, tukar barang 1:1',
                 [],
                 'replacement',
                 null,
-                $grNov->id,
-                [$poNovItems[$unitOf($stkBroco, 'BOX')->id]->id => $unitOf($stkBroco, 'PCS')->id],
+                $gr2->id,
+                [$po2Items[$unitOf($stkBroco, 'BOX')->id]->id => $unitOf($stkBroco, 'PCS')->id],
             );
 
-            $nov16 = $clamp('2026-11-16');
-            Carbon::setTestNow($nov16->copy()->setTime(14, 0));
-            $purchases->confirmReplacement($retRepDone, $nov16->toDateString());
-
-            // 4d. Write-Off Non-Kabel (Auto-FIFO): 4 Pcs Lampu LED 12W pecah
-            $nov18 = $clamp('2026-11-18');
-            Carbon::setTestNow($nov18->copy()->setTime(15, 0));
-            $products->writeOffProductFifo($lmp12w, 4, '4 pcs lampu LED pecah saat penataan rak gudang', $nov18->toDateString());
-
-            // 4e. Penjualan POS November
-            $nov20 = $clamp('2026-11-20');
-            Carbon::setTestNow($nov20->copy()->setTime(10, 45));
-            Auth::login($cashier);
-            $sales->checkout([
-                ['product_unit_id' => $unitOf($lmp12w, 'DUS')->id, 'qty' => 1],
-                ['product_unit_id' => $unitOf($stkBroco, 'PCS')->id, 'qty' => 15],
-                ['product_unit_id' => $unitOf($kblNym325, 'ROLL')->id, 'qty' => 1],
-            ], 'qris', 0, 'QRIS-20261120-01');
-
-            $nov25 = $clamp('2026-11-25');
-            Carbon::setTestNow($nov25->copy()->setTime(14, 10));
-            $sales->checkout([
-                ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 20],
-                ['product_unit_id' => $unitOf($mcb10a, 'PCS')->id, 'qty' => 10],
-                ['product_unit_id' => $unitOf($kblNym325, 'M')->id, 'qty' => 20],
-            ], 'cash', 1_500_000);
-
-            // 4f. Jurnal Template Cepat November: Beban Gaji, Transfer Kas->Bank, Prive Pemilik
-            $nov27 = $clamp('2026-11-27');
-            Carbon::setTestNow($nov27->copy()->setTime(16, 0));
-            Auth::login($owner);
-            $journal->postTemplate('expense', $nov27->toDateString(), 'Beban gaji karyawan & listrik November 2026', 2_800_000, $expenseAcc, $bankAcc);
-            $journal->postTemplate('transfer', $nov27->toDateString(), 'Setor tunai hasil penjualan dari Kas ke Bank', 3_000_000, $bankAcc, $kasAcc);
-            $journal->postTemplate('drawing', $nov27->toDateString(), 'Prive / pengambilan pribadi pemilik November 2026', 1_500_000, $priveAcc, $bankAcc);
-
-            // =========================================================================
-            // 5. OPERASIONAL DESEMBER 2026 (s.d. Hari Ini)
-            // =========================================================================
-            // 5a. PO #3 Desember + GR + Pembayaran Parsial 50% (menyisakan utang PO aktif di Buku Utang)
-            $dec1 = $clamp('2026-12-01');
-            Carbon::setTestNow($dec1->copy()->setTime(9, 0));
-            Auth::login($owner);
-            $poDec = $purchases->createOrder([
-                'supplier_id' => $supKabel->id,
-                'order_date' => $dec1->toDateString(),
-                'notes' => 'Restok Desember MCB, Lampu 18W & Kabel NYM',
-                'items' => [
-                    ['product_unit_id' => $unitOf($mcb6a, 'BOX')->id, 'qty_ordered' => 3, 'unit_price' => 552000], // 36 pcs @ 46.000
-                    ['product_unit_id' => $unitOf($lmp18w, 'DUS')->id, 'qty_ordered' => 3, 'unit_price' => 480000], // 36 pcs @ 40.000
-                    ['product_unit_id' => $unitOf($kblNym215, 'ROLL')->id, 'qty_ordered' => 2, 'unit_price' => 280000], // 2 roll @ 5.600/m
-                ],
-            ]);
-            $poDecItems = $poDec->items()->get()->keyBy('product_unit_id');
-
-            $dec2 = $clamp('2026-12-02');
-            Carbon::setTestNow($dec2->copy()->setTime(10, 0));
-            Auth::login($admin);
-            $grDec = $purchases->receive($poDec, $dec2->toDateString(), [
-                $poDecItems[$unitOf($mcb6a, 'BOX')->id]->id => ['qty_received' => 3, 'qty_rejected' => 0],
-                $poDecItems[$unitOf($lmp18w, 'DUS')->id]->id => ['qty_received' => 3, 'qty_rejected' => 0],
-                $poDecItems[$unitOf($kblNym215, 'ROLL')->id]->id => ['qty_received' => 2, 'qty_rejected' => 0],
-            ], 'Penerimaan PO Desember');
-
-            $dec3 = $clamp('2026-12-03');
-            Carbon::setTestNow($dec3->copy()->setTime(14, 0));
-            Auth::login($owner);
-            $poDecOut = $poDec->fresh()->load(PurchaseOrderRelations())->outstandingAmount();
-            $purchases->pay($poDec->fresh(), $dec3->toDateString(), round($poDecOut * 0.5, 2), $bankAcc->id, 'DP 50% PO Desember');
-
-            // 5b. Retur #4: Tukar Barang 1:1 (DIBIARKAN pending_replacement agar stok karantina & tombol tindak lanjut tampak di demo!)
-            $dec4 = $clamp('2026-12-04');
-            Carbon::setTestNow($dec4->copy()->setTime(11, 0));
-            Auth::login($admin);
-            $purchases->returnGoods(
-                $poDec,
-                $dec4->toDateString(),
-                [$poDecItems[$unitOf($mcb6a, 'BOX')->id]->id => 4],
-                '4 pcs MCB tuas macet, menunggu barang pengganti dari supplier',
-                [],
-                'replacement',
-                null,
-                $grDec->id,
-                [$poDecItems[$unitOf($mcb6a, 'BOX')->id]->id => $unitOf($mcb6a, 'PCS')->id],
-            );
-
-            // 5c. Jurnal Template Cepat Desember: Beban Operasional awal bulan
-            $dec5 = $clamp('2026-12-05');
-            Carbon::setTestNow($dec5->copy()->setTime(15, 0));
-            Auth::login($owner);
-            $journal->postTemplate('expense', $dec5->toDateString(), 'Beban listrik, internet & perlengkapan toko Desember 2026', 1_150_000, $expenseAcc, $kasAcc);
-
-            // 5d. POS Penjualan 7 hari terakhir (termasuk potong kabel menyisakan 8m + 1 Void Penjualan)
+            // POS #11 (QRIS — potong 42m dari 1 rol KBL-NYM-2X15 menyisakan 8m untuk demo Write-Off kabel!)
             $rollToCut = ProductBatch::where('product_id', $kblNym215->id)
                 ->where('status', 'active')
                 ->where('remaining_qty', 50)
@@ -473,85 +554,345 @@ class FullYear2026Seeder extends Seeder
                 ->orderBy('id')
                 ->firstOrFail();
 
-            $saleDates = collect(range(6, 0))->map(fn ($d) => $today->copy()->subDays($d));
-
             Auth::login($cashier);
-            // Hari ke-1 (today - 6): Potong 42m dari 1 rol kabel (sisa 8m untuk demo write-off kabel!)
-            Carbon::setTestNow($saleDates[0]->copy()->setTime(10, 0));
-            $sales->checkout([
+            Carbon::setTestNow(Carbon::parse('2026-12-06 12:15:00'));
+            $sale11 = $sales->checkout([
                 ['product_unit_id' => $unitOf($kblNym215, 'M')->id, 'product_batch_id' => $rollToCut->id, 'qty' => 42],
-                ['product_unit_id' => $unitOf($lmp18w, 'PCS')->id, 'qty' => 4],
-            ], 'qris', 0, 'QRIS-' . $saleDates[0]->format('Ymd') . '-01');
+                ['product_unit_id' => $unitOf($lmp18w, 'PCS')->id, 'qty' => 5],
+            ], 'qris', 0, 'QRIS-20261206-01');
+            $attachSaleProof($sale11, $admin, Carbon::parse('2026-12-06 17:10:00'));
 
-            // Hari ke-2 (today - 5)
-            Carbon::setTestNow($saleDates[1]->copy()->setTime(11, 20));
+            // POS #12 (Cash)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-06 15:40:00'));
             $sales->checkout([
-                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 6],
-                ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 5],
+                ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 8],
+            ], 'cash', 150_000);
+
+            // =========================================================================
+            // 9. HARI 7 — 7 DESEMBER 2026: PO #3 + GR #3 (Kabel) + Jurnal Expense + 2 POS
+            // =========================================================================
+            Auth::login($owner);
+            Carbon::setTestNow(Carbon::parse('2026-12-07 08:30:00'));
+            $po3 = $purchases->createOrder([
+                'supplier_id' => $supKabel->id,
+                'order_date' => '2026-12-07',
+                'notes' => 'Restok kabel NYM Eterna & Supreme batch harga baru',
+                'items' => [
+                    ['product_unit_id' => $unitOf($kblNym215, 'ROLL')->id, 'qty_ordered' => 4, 'unit_price' => 275000], // 200m @ 5.500
+                    ['product_unit_id' => $unitOf($kblNym325, 'ROLL')->id, 'qty_ordered' => 4, 'unit_price' => 425000], // 200m @ 8.500
+                ],
+            ]);
+            $po3Items = $po3->items()->get()->keyBy('product_unit_id');
+
+            Auth::login($admin);
+            Carbon::setTestNow(Carbon::parse('2026-12-07 10:00:00'));
+            $purchases->receive($po3, '2026-12-07', [
+                $po3Items[$unitOf($kblNym215, 'ROLL')->id]->id => ['qty_received' => 4, 'qty_rejected' => 0],
+                $po3Items[$unitOf($kblNym325, 'ROLL')->id]->id => ['qty_received' => 4, 'qty_rejected' => 0],
+            ], 'Penerimaan penuh PO #3 Kabel Nusantara');
+
+            // POS #13 (Transfer - grosir 1 Box MCB6A & 1 Box STK)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-07 11:50:00'));
+            $sale13 = $sales->checkout([
+                ['product_unit_id' => $unitOf($mcb6a, 'BOX')->id, 'qty' => 1],
+                ['product_unit_id' => $unitOf($stkBroco, 'BOX')->id, 'qty' => 1],
+            ], 'transfer', 0, 'TRF-BNI-20261207-01');
+            $attachSaleProof($sale13, $owner, Carbon::parse('2026-12-07 17:00:00'));
+
+            // POS #14 (Cash)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-07 14:30:00'));
+            $sales->checkout([
+                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 10],
+            ], 'cash', 450_000);
+
+            // Template Journal #3: Beban Internet & ATK
+            Auth::login($owner);
+            Carbon::setTestNow(Carbon::parse('2026-12-07 16:30:00'));
+            $journal->postTemplate('expense', '2026-12-07', 'Beban internet, ATK & perlengkapan packing Desember', 650_000, $expenseAcc, $kasAcc);
+
+            // =========================================================================
+            // 10. HARI 8 — 8 DESEMBER 2026: Konfirmasi Pengganti Retur #3 + Write-Off #2 + 2 POS (VOID #2)
+            // =========================================================================
+            Auth::login($admin);
+            Carbon::setTestNow(Carbon::parse('2026-12-08 09:15:00'));
+            $purchases->confirmReplacement($retRepDone, '2026-12-08');
+
+            // Write-Off #2 (Non-Kabel Auto-FIFO): 2 pcs stop kontak retak
+            Carbon::setTestNow(Carbon::parse('2026-12-08 10:30:00'));
+            $products->writeOffProductFifo($stkBroco, 2, '2 pcs stop kontak casing retak saat bongkar muat', '2026-12-08');
+
+            // POS #15 (QRIS)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-08 11:45:00'));
+            $sale15 = $sales->checkout([
+                ['product_unit_id' => $unitOf($kblNym215, 'M')->id, 'qty' => 25],
+                ['product_unit_id' => $unitOf($lmp18w, 'PCS')->id, 'qty' => 4],
+                ['product_unit_id' => $unitOf($mcb10a, 'PCS')->id, 'qty' => 6],
+            ], 'qris', 0, 'QRIS-20261208-01');
+            $attachSaleProof($sale15, $admin, Carbon::parse('2026-12-08 17:05:00'));
+
+            // POS #16 -> VOID #2 oleh Owner
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-08 14:20:00'));
+            $saleVoid2 = $sales->checkout([
+                ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 10],
+                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 5],
             ], 'cash', 400_000);
 
-            // Hari ke-3 (today - 4): Penjualan yang akan di-VOID oleh Owner
-            Carbon::setTestNow($saleDates[2]->copy()->setTime(13, 15));
-            $saleToVoid = $sales->checkout([
-                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 3],
-                ['product_unit_id' => $unitOf($stkBroco, 'PCS')->id, 'qty' => 4],
-            ], 'cash', 300_000);
-
             Auth::login($owner);
-            Carbon::setTestNow($saleDates[2]->copy()->setTime(14, 0));
-            $sales->void($saleToVoid, 'Pelanggan salah spesifikasi ampere MCB, transaksi dibatalkan');
+            Carbon::setTestNow(Carbon::parse('2026-12-08 14:55:00'));
+            $sales->void($saleVoid2, 'Pelanggan membatalkan pesanan proyek karena perubahan RAB');
 
-            // 5e. Write-Off Kabel: nolkan sisa 8m pada rol yang sudah terpotong -> status 'written_off'
+            // =========================================================================
+            // 11. HARI 9 — 9 DESEMBER 2026: Bayar Parsial PO #3 + Write-Off #3 (Kabel) + 2 POS
+            // =========================================================================
+            Carbon::setTestNow(Carbon::parse('2026-12-09 09:00:00'));
+            $paySupplierWithProof($po3, '2026-12-09', 1_400_000, $bankAcc, 'Pembayaran DP 50% PO #3 Kabel Nusantara', $owner);
+
+            // Write-Off #3 (Kabel Fisik): nolkan sisa 8m pada rol yang sudah terpotong -> status 'written_off'
             Auth::login($admin);
-            Carbon::setTestNow($saleDates[3]->copy()->setTime(9, 30));
+            Carbon::setTestNow(Carbon::parse('2026-12-09 10:15:00'));
             $products->writeOffBatch(
                 $rollToCut->fresh(),
                 null,
                 'Sisa potongan ujung rol kabel 8m isolasi tergores tidak layak jual',
-                $saleDates[3]->toDateString(),
+                '2026-12-09',
             );
 
-            // Hari ke-4 s.d. Hari Ini: Penjualan rutin untuk grafik 7 hari & KPI hari ini
+            // POS #17 (Transfer)
             Auth::login($cashier);
-            Carbon::setTestNow($saleDates[3]->copy()->setTime(15, 10));
-            $sales->checkout([
-                ['product_unit_id' => $unitOf($lmp18w, 'PCS')->id, 'qty' => 5],
-                ['product_unit_id' => $unitOf($mcb10a, 'PCS')->id, 'qty' => 3],
-            ], 'transfer', 0, 'TRF-' . $saleDates[3]->format('Ymd') . '-01');
-
-            Carbon::setTestNow($saleDates[4]->copy()->setTime(10, 40));
-            $sales->checkout([
+            Carbon::setTestNow(Carbon::parse('2026-12-09 11:30:00'));
+            $sale17 = $sales->checkout([
+                ['product_unit_id' => $unitOf($kblNym325, 'M')->id, 'qty' => 25],
                 ['product_unit_id' => $unitOf($stkBroco, 'PCS')->id, 'qty' => 6],
-                ['product_unit_id' => $unitOf($kblNym325, 'M')->id, 'qty' => 15],
-            ], 'cash', 350_000);
+                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 5],
+            ], 'transfer', 0, 'TRF-BCA-20261209-01');
+            $attachSaleProof($sale17, $admin, Carbon::parse('2026-12-09 17:10:00'));
 
-            Carbon::setTestNow($saleDates[5]->copy()->setTime(14, 30));
+            // POS #18 (Cash)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-09 15:25:00'));
             $sales->checkout([
+                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 6],
+                ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 10],
+            ], 'cash', 450_000);
+
+            // =========================================================================
+            // 12. HARI 10 — 10 DESEMBER 2026: PO #4 + GR #4 + Cicil Utang Awal #2 + Prive + 2 POS
+            // =========================================================================
+            Auth::login($owner);
+            Carbon::setTestNow(Carbon::parse('2026-12-10 08:30:00'));
+            $po4 = $purchases->createOrder([
+                'supplier_id' => $supSinar->id,
+                'order_date' => '2026-12-10',
+                'notes' => 'Restok pertengahan Desember (layer HPP baru)',
+                'items' => [
+                    ['product_unit_id' => $unitOf($lmp12w, 'DUS')->id, 'qty_ordered' => 3, 'unit_price' => 744000],  // 72 pcs @ 31.000
+                    ['product_unit_id' => $unitOf($mcb6a, 'BOX')->id, 'qty_ordered' => 3, 'unit_price' => 564000],   // 36 pcs @ 47.000
+                    ['product_unit_id' => $unitOf($stkBroco, 'BOX')->id, 'qty_ordered' => 4, 'unit_price' => 145000], // 40 pcs @ 14.500
+                ],
+            ]);
+            $po4Items = $po4->items()->get()->keyBy('product_unit_id');
+
+            Auth::login($admin);
+            Carbon::setTestNow(Carbon::parse('2026-12-10 10:00:00'));
+            $gr4 = $purchases->receive($po4, '2026-12-10', [
+                $po4Items[$unitOf($lmp12w, 'DUS')->id]->id => ['qty_received' => 3, 'qty_rejected' => 0],
+                $po4Items[$unitOf($mcb6a, 'BOX')->id]->id => ['qty_received' => 3, 'qty_rejected' => 0],
+                $po4Items[$unitOf($stkBroco, 'BOX')->id]->id => ['qty_received' => 4, 'qty_rejected' => 0],
+            ], 'Penerimaan penuh PO #4 PT Sinar Listrik');
+
+            // Pelunasan Cicilan #2 Utang Saldo Awal (SUP-002: 1.2jt dari 3.2jt, sisa 2jt)
+            Auth::login($owner);
+            Carbon::setTestNow(Carbon::parse('2026-12-10 11:00:00'));
+            $openingBalances->settleItem($obPayableKabel, '2026-12-10', $bankAcc->id, 1_200_000, 'Cicilan 1 utang nota lama CV Kabel Nusantara');
+
+            // POS #19 (QRIS - grosir 1 Roll KBL-2X15)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-10 12:30:00'));
+            $sale19 = $sales->checkout([
+                ['product_unit_id' => $unitOf($kblNym215, 'ROLL')->id, 'qty' => 1],
+                ['product_unit_id' => $unitOf($lmp18w, 'PCS')->id, 'qty' => 6],
+                ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 8],
+            ], 'qris', 0, 'QRIS-20261210-01');
+            $attachSaleProof($sale19, $admin, Carbon::parse('2026-12-10 17:15:00'));
+
+            // POS #20 (Transfer - grosir 1 Box MCB10A)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-10 15:10:00'));
+            $sale20 = $sales->checkout([
+                ['product_unit_id' => $unitOf($mcb10a, 'BOX')->id, 'qty' => 1],
+            ], 'transfer', 0, 'TRF-BCA-20261210-02');
+            $attachSaleProof($sale20, $owner, Carbon::parse('2026-12-10 17:20:00'));
+
+            // Template Journal #4: Prive Pemilik
+            Auth::login($owner);
+            Carbon::setTestNow(Carbon::parse('2026-12-10 16:45:00'));
+            $journal->postTemplate('drawing', '2026-12-10', 'Prive / pengambilan pribadi pemilik pertengahan Desember', 1_500_000, $priveAcc, $bankAcc);
+
+            // =========================================================================
+            // 13. HARI 11 — 11 DESEMBER 2026: Bayar Parsial PO #4 + Retur #4 (pending_replacement) + 2 POS
+            // =========================================================================
+            Carbon::setTestNow(Carbon::parse('2026-12-11 09:15:00'));
+            $paySupplierWithProof($po4, '2026-12-11', 2_000_000, $bankAcc, 'Pembayaran termin 1 PO #4 PT Sinar Listrik', $owner);
+
+            // Retur #4: Tukar Barang 1:1 (DIBIARKAN pending_replacement agar karantina aktif = 4 pcs tampil di demo!)
+            Auth::login($admin);
+            Carbon::setTestNow(Carbon::parse('2026-12-11 10:30:00'));
+            $purchases->returnGoods(
+                $po4,
+                '2026-12-11',
+                [$po4Items[$unitOf($mcb6a, 'BOX')->id]->id => 4],
+                '4 pcs MCB tuas macet, menunggu barang pengganti dari supplier',
+                [],
+                'replacement',
+                null,
+                $gr4->id,
+                [$po4Items[$unitOf($mcb6a, 'BOX')->id]->id => $unitOf($mcb6a, 'PCS')->id],
+            );
+
+            // POS #21 (Transfer - grosir 1 Dus LMP12W lintas batch PO#1 & PO#4 + 1 Roll KBL-3X25)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-11 11:40:00'));
+            $sale21 = $sales->checkout([
+                ['product_unit_id' => $unitOf($lmp12w, 'DUS')->id, 'qty' => 1],
+                ['product_unit_id' => $unitOf($kblNym325, 'ROLL')->id, 'qty' => 1],
+            ], 'transfer', 0, 'TRF-BRI-20261211-01');
+            $attachSaleProof($sale21, $admin, Carbon::parse('2026-12-11 17:00:00'));
+
+            // POS #22 (Cash)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-11 15:15:00'));
+            $sales->checkout([
+                ['product_unit_id' => $unitOf($stkBroco, 'PCS')->id, 'qty' => 8],
+                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 6],
+            ], 'cash', 600_000);
+
+            // =========================================================================
+            // 14. HARI 12 — 12 DESEMBER 2026: 2 POS + Jurnal Expense #5
+            // =========================================================================
+            // POS #23 (QRIS)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-12 10:20:00'));
+            $sale23 = $sales->checkout([
+                ['product_unit_id' => $unitOf($kblNym215, 'M')->id, 'qty' => 20],
+                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 8],
+                ['product_unit_id' => $unitOf($lmp18w, 'PCS')->id, 'qty' => 5],
+            ], 'qris', 0, 'QRIS-20261212-01');
+            $attachSaleProof($sale23, $admin, Carbon::parse('2026-12-12 17:05:00'));
+
+            // POS #24 (Cash)
+            Auth::login($cashier);
+            Carbon::setTestNow(Carbon::parse('2026-12-12 14:45:00'));
+            $sales->checkout([
+                ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 6],
+                ['product_unit_id' => $unitOf($stkBroco, 'PCS')->id, 'qty' => 6],
                 ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 4],
-                ['product_unit_id' => $unitOf($lmp18w, 'PCS')->id, 'qty' => 3],
-            ], 'qris', 0, 'QRIS-' . $saleDates[5]->format('Ymd') . '-01');
+                ['product_unit_id' => $unitOf($mcb10a, 'PCS')->id, 'qty' => 4],
+            ], 'cash', 800_000);
 
-            Carbon::setTestNow($saleDates[6]->copy()->setTime(11, 0));
-            $sales->checkout([
-                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 5],
-                ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 4],
-            ], 'cash', 300_000);
+            // Template Journal #5: Beban Uang Makan & Lembur Staf
+            Auth::login($owner);
+            Carbon::setTestNow(Carbon::parse('2026-12-12 16:30:00'));
+            $journal->postTemplate('expense', '2026-12-12', 'Beban uang makan & lembur staf gudang/kasir Desember', 1_200_000, $expenseAcc, $bankAcc);
 
-            Carbon::setTestNow($saleDates[6]->copy()->setTime(14, 20));
+            // =========================================================================
+            // 15. HARI 13 — 13 DESEMBER 2026: 4 POS (3 TF/QRIS SENGAJA BELUM UPLOAD BUKTI!)
+            // =========================================================================
+            Auth::login($cashier);
+
+            // POS #25 (Cash)
+            Carbon::setTestNow(Carbon::parse('2026-12-13 09:30:00'));
             $sales->checkout([
+                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 10],
+                ['product_unit_id' => $unitOf($sklBroco, 'PCS')->id, 'qty' => 5],
+            ], 'cash', 550_000);
+
+            // POS #26 (Transfer — BELUM ADA BUKTI untuk demo rekonsiliasi closing R2!)
+            Carbon::setTestNow(Carbon::parse('2026-12-13 11:15:00'));
+            $sales->checkout([
+                ['product_unit_id' => $unitOf($kblNym215, 'M')->id, 'qty' => 15],
                 ['product_unit_id' => $unitOf($lmp18w, 'PCS')->id, 'qty' => 4],
-                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 2],
-            ], 'transfer', 0, 'TRF-' . $saleDates[6]->format('Ymd') . '-02');
+                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 5],
+            ], 'transfer', 0, 'TRF-BCA-20261213-01');
 
-            $this->command?->info('FullYear2026Seeder (Skenario Ringkas Okt–Des 2026 + Saldo Awal 30 Sep 2026) berhasil dijalankan.');
+            // POS #27 (QRIS — BELUM ADA BUKTI untuk demo rekonsiliasi closing R2!)
+            Carbon::setTestNow(Carbon::parse('2026-12-13 13:45:00'));
+            $sales->checkout([
+                ['product_unit_id' => $unitOf($kblNym325, 'M')->id, 'qty' => 15],
+                ['product_unit_id' => $unitOf($stkBroco, 'PCS')->id, 'qty' => 6],
+                ['product_unit_id' => $unitOf($mcb10a, 'PCS')->id, 'qty' => 4],
+            ], 'qris', 0, 'QRIS-20261213-02');
+
+            // POS #28 (Transfer — BELUM ADA BUKTI untuk demo rekonsiliasi closing R2!)
+            Carbon::setTestNow(Carbon::parse('2026-12-13 16:05:00'));
+            $sales->checkout([
+                ['product_unit_id' => $unitOf($lmp12w, 'PCS')->id, 'qty' => 6],
+                ['product_unit_id' => $unitOf($lmp18w, 'PCS')->id, 'qty' => 4],
+                ['product_unit_id' => $unitOf($mcb6a, 'PCS')->id, 'qty' => 3],
+            ], 'transfer', 0, 'TRF-MDR-20261213-03');
+
+            $this->command?->info('FullYear2026Seeder (Cutoff 30 Nov 2026 + Transaksi Padat 1–13 Des 2026, Piutang Rp 0) berhasil dijalankan.');
         } finally {
             Carbon::setTestNow(null);
             Auth::logout();
         }
     }
-}
 
-function PurchaseOrderRelations(): array
-{
-    return \App\Models\PurchaseOrder::SUMMARY_RELATIONS;
+    /**
+     * Generate gambar PNG bukti pembayaran simulasi yang ringan & valid (via GD jika tersedia, fallback 1x1 PNG).
+     */
+    private function makeDummyProofPng(
+        string $title,
+        string $docNumber,
+        string $reference,
+        string $dateLabel,
+        string $amountLabel,
+    ): string {
+        if (function_exists('imagecreatetruecolor') && function_exists('imagepng')) {
+            $img = imagecreatetruecolor(420, 260);
+            $bg = imagecolorallocate($img, 248, 250, 252);
+            $header = imagecolorallocate($img, 15, 118, 110);
+            $white = imagecolorallocate($img, 255, 255, 255);
+            $dark = imagecolorallocate($img, 30, 41, 59);
+            $muted = imagecolorallocate($img, 100, 116, 139);
+            $border = imagecolorallocate($img, 203, 213, 225);
+            $badgeBg = imagecolorallocate($img, 209, 250, 229);
+            $badgeTxt = imagecolorallocate($img, 6, 95, 70);
+
+            imagefilledrectangle($img, 0, 0, 419, 259, $bg);
+            imagerectangle($img, 0, 0, 419, 259, $border);
+            imagefilledrectangle($img, 0, 0, 419, 54, $header);
+
+            imagestring($img, 5, 20, 12, 'TOKO LISTRIK BERKAT JAYA', $white);
+            imagestring($img, 3, 20, 32, $title . ' (SIMULASI)', $white);
+
+            imagefilledrectangle($img, 20, 72, 135, 94, $badgeBg);
+            imagestring($img, 3, 30, 76, 'BERHASIL', $badgeTxt);
+
+            imagestring($img, 3, 20, 110, 'Dokumen  : ' . $docNumber, $dark);
+            imagestring($img, 3, 20, 132, 'Ref      : ' . $reference, $dark);
+            imagestring($img, 3, 20, 154, 'Tanggal  : ' . $dateLabel, $muted);
+
+            imageline($img, 20, 184, 400, 184, $border);
+            imagestring($img, 3, 20, 198, 'Nominal  :', $muted);
+            imagestring($img, 5, 110, 195, $amountLabel, $header);
+            imagestring($img, 2, 20, 232, 'Dokumen bukti simulasi ERP Berkat Jaya', $muted);
+
+            ob_start();
+            imagepng($img);
+            $bytes = (string) ob_get_clean();
+            imagedestroy($img);
+
+            return $bytes;
+        }
+
+        // Fallback minimal valid 1x1 PNG
+        return (string) base64_decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+        );
+    }
 }

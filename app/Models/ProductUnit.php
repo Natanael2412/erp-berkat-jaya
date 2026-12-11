@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Model;
 
 class ProductUnit extends Model
 {
+    use Auditable;
+
     protected $fillable = [
         'product_id',
         'unit_id',
@@ -13,6 +16,7 @@ class ProductUnit extends Model
         'selling_price',
         'is_default_purchase',
         'is_active',
+        'updated_by',
     ];
 
     protected $casts = [

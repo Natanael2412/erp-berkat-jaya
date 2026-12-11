@@ -1,6 +1,6 @@
 <x-app-layout>
     <x-slot name="header">
-        <div class="flex w-full items-center justify-between gap-3">
+        <div class="flex w-full flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">Buat Purchase Order</h2>
                 <p class="page-subtitle">Satuan default PO &amp; harga beli terakhir terisi otomatis beserta info HPP Terakhir &amp; HPP Rata-rata.</p>
@@ -110,7 +110,7 @@
                         <div class="kpi-value" x-text="rupiah(total())"></div>
                     </div>
                     <button type="submit" class="btn btn-primary btn-lg w-full" :disabled="rows.length === 0" id="btn-save-po">Buat Purchase Order</button>
-                    <p class="hint">Stok (batch FIFO) &amp; utang diakui saat penerimaan barang (GR), bukan saat PO dibuat.</p>
+                    <p class="hint">Stok &amp; utang diakui saat penerimaan barang (GR), bukan saat PO dibuat.</p>
                 </div>
             </div>
         </div>

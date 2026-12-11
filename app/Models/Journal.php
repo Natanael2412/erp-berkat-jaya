@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -9,6 +10,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 class Journal extends Model
 {
+    use Auditable;
+
     public const TEMPLATE_TYPES = [
         'expense' => 'Beban Operasional',
         'transfer' => 'Transfer Kas/Bank',
@@ -25,7 +28,13 @@ class Journal extends Model
         'source_id',
         'reversal_of_id',
         'created_by',
+        'updated_by',
     ];
+
+    public function auditImmutable(): bool
+    {
+        return true;
+    }
 
     protected $casts = ['journal_date' => \App\Casts\DateOnly::class];
 

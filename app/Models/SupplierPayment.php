@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Model;
 
 class SupplierPayment extends Model
 {
-    protected $fillable = ['payment_number', 'purchase_order_id', 'payment_date', 'amount', 'account_id', 'proof_path', 'notes', 'created_by'];
+    use Auditable;
+
+    protected $fillable = ['payment_number', 'purchase_order_id', 'payment_date', 'amount', 'account_id', 'proof_path', 'notes', 'created_by', 'updated_by'];
 
     protected $casts = [
         'payment_date' => \App\Casts\DateOnly::class,

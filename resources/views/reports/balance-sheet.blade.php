@@ -26,7 +26,7 @@
             <p class="text-sm text-slate-500">Per tanggal {{ \Carbon\Carbon::parse($asOf)->translatedFormat('d F Y') }} · Mode {{ $mode === 'yearly' ? 'Tahunan' : ($mode === 'custom' ? 'Rentang Kustom' : 'Bulanan') }}</p>
         </div>
 
-        <div class="p-8 grid grid-cols-1 md:grid-cols-2 gap-12">
+        <div class="p-4 sm:p-8 grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
             <!-- Kolom Kiri: Aset -->
             <div>
                 <h3 class="text-lg font-black uppercase tracking-wider text-gunmetal mb-4 border-b-2 border-gunmetal pb-2">Aset (Harta)</h3>

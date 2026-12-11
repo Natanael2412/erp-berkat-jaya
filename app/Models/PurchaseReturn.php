@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Model;
 
 class PurchaseReturn extends Model
 {
+    use Auditable;
+
     public const SETTLEMENT_TYPES = [
         'debt_cut' => 'Potong Utang Supplier',
         'refund' => 'Refund Kas/Bank',
@@ -29,6 +32,7 @@ class PurchaseReturn extends Model
         'resolved_at',
         'resolved_by',
         'created_by',
+        'updated_by',
     ];
 
     protected $casts = [

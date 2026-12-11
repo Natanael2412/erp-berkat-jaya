@@ -15,7 +15,7 @@
     <link href="https://fonts.bunny.net/css?family=inter:400,500,600,700,800|jetbrains-mono:400,600,700&display=swap" rel="stylesheet" />
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
-<body class="bg-gunmetal-50 font-sans text-slate-800" x-data="{ nav: false }">
+<body class="overflow-x-hidden bg-gunmetal-50 font-sans text-slate-800" x-data="{ nav: false }">
 
 <div class="min-h-screen lg:pl-64">
     {{-- ============ SIDEBAR ============ --}}
@@ -66,6 +66,7 @@
 
                 <div class="side-group">Pengaturan</div>
                 <x-side-link :href="route('users.index')" :active="$is('users.*')" icon="users">Pengguna</x-side-link>
+                <x-side-link :href="route('audit-logs.index')" :active="$is('audit-logs.*')" icon="history">Log Aktivitas</x-side-link>
             @endif
         </nav>
 
@@ -91,8 +92,8 @@
     {{-- ============ MAIN ============ --}}
     <div class="flex min-h-screen flex-col">
         <header class="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur">
-            <div class="flex items-center gap-3 px-4 py-3 sm:px-6 lg:px-8">
-                <button type="button" class="rounded-md p-2 text-slate-600 hover:bg-slate-100 lg:hidden" @click="nav = true" aria-label="Buka menu">
+            <div class="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-6 lg:px-8">
+                <button type="button" class="shrink-0 rounded-md p-2 text-slate-600 hover:bg-slate-100 lg:hidden" @click="nav = true" aria-label="Buka menu">
                     <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
                 </button>
                 <div class="min-w-0 flex-1">
@@ -101,7 +102,7 @@
                     @endisset
                 </div>
                 @isset($actions)
-                    <div class="flex shrink-0 flex-wrap items-center gap-2">{{ $actions }}</div>
+                    <div class="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto sm:justify-end">{{ $actions }}</div>
                 @endisset
             </div>
         </header>

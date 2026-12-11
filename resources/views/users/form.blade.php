@@ -11,6 +11,12 @@
         </div>
     </x-slot>
 
+    @if($user->exists)
+        <div class="mb-4 max-w-2xl">
+            <x-audit-meta :model="$user" />
+        </div>
+    @endif
+
     <div class="card max-w-2xl">
         <form method="POST" action="{{ $user->exists ? route('users.update', $user) : route('users.store') }}">
             @csrf

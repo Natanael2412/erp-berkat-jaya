@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -10,7 +11,9 @@ use Illuminate\Database\Eloquent\Model;
  */
 class PurchaseOrder extends Model
 {
-    protected $fillable = ['po_number', 'supplier_id', 'order_date', 'status', 'notes', 'created_by'];
+    use Auditable;
+
+    protected $fillable = ['po_number', 'supplier_id', 'order_date', 'status', 'notes', 'created_by', 'updated_by'];
 
     protected $casts = ['order_date' => \App\Casts\DateOnly::class];
 

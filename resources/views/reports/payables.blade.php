@@ -11,23 +11,51 @@
     </x-slot>
 
     @php
-        $diff = round(abs($totalOutstanding - $ledgerPayableBalance), 2);
+        $globalOutstanding = $unfilteredOutstanding ?? $totalOutstanding;
+        $diff = round(abs($globalOutstanding - $ledgerPayableBalance), 2);
         $reconciled = $diff < 1.0;
     @endphp
 
-    <div class="mb-6 grid grid-cols-1 md:grid-cols-4 gap-4">
+    {{-- Pencarian & Filter Supplier (R3) --}}
+    <div class="card mb-6 no-print">
+        <div class="card-header bg-slate-50">
+            <form method="GET" action="{{ route('reports.payables') }}" class="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
+                <div class="lg:col-span-5">
+                    <label class="label" for="payables_q">Cari Supplier / Kode / No. PO / Nota Awal</label>
+                    <input id="payables_q" type="text" name="q" value="{{ $q ?? request('q') }}" class="input text-xs" placeholder="Contoh: Sinar Listrik, SUP-001, PO-2026..., INV-OLD-...">
+                </div>
+                <div class="lg:col-span-4">
+                    <label class="label" for="payables_supplier_id">Filter Supplier</label>
+                    <select id="payables_supplier_id" name="supplier_id" class="input text-xs">
+                        <option value="">Semua Supplier</option>
+                        @foreach(($allSuppliers ?? collect()) as $sup)
+                            <option value="{{ $sup->id }}" @selected((string) ($supplierId ?? request('supplier_id')) === (string) $sup->id)>
+                                {{ $sup->code }} — {{ $sup->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="flex gap-2 lg:col-span-3">
+                    <button type="submit" class="btn btn-dark btn-sm flex-1">Filter</button>
+                    <a href="{{ route('reports.payables') }}" class="btn btn-ghost btn-sm">Reset</a>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div class="kpi">
-            <div class="kpi-label">Total Utang Diakui</div>
+            <div class="kpi-label">Total Utang Diakui {{ !empty($isFiltered) ? '(Terfilter)' : '' }}</div>
             <div class="kpi-value">{{ rp($totalPayable) }}</div>
             <div class="kpi-foot">PO terbuka + Utang Saldo Awal</div>
         </div>
         <div class="kpi">
-            <div class="kpi-label">Sudah Dibayar</div>
+            <div class="kpi-label">Sudah Dibayar {{ !empty($isFiltered) ? '(Terfilter)' : '' }}</div>
             <div class="kpi-value text-emerald-700">{{ rp($totalPaid) }}</div>
             <div class="kpi-foot">cicilan / pembayaran parsial</div>
         </div>
         <div class="kpi">
-            <div class="kpi-label">Total Sisa Utang</div>
+            <div class="kpi-label">Total Sisa Utang {{ !empty($isFiltered) ? '(Terfilter)' : '' }}</div>
             <div class="kpi-value text-orange-600">{{ rp($totalOutstanding) }}</div>
             <div class="kpi-foot">{{ $suppliers->count() }} supplier PO · {{ ($openingPayables ?? collect())->count() }} utang awal</div>
         </div>
@@ -40,6 +68,9 @@
                 @else
                     <span class="badge badge-red">Selisih {{ rp($diff) }}</span>
                 @endif
+                @if(!empty($isFiltered))
+                    <span class="block mt-1 text-[11px] text-slate-500">Total global semua supplier: {{ rp($globalOutstanding) }}</span>
+                @endif
             </div>
         </div>
     </div>
@@ -47,7 +78,7 @@
     <div class="space-y-6">
         @if(($openingPayables ?? collect())->isNotEmpty())
             <div class="card">
-                <div class="card-header bg-teal-50/50">
+                <div class="card-header bg-teal-50/50 flex-wrap">
                     <div>
                         <h3 class="card-title">Sisa Utang Usaha Saldo Awal</h3>
                         <p class="text-xs text-slate-500">Utang lama sebelum cut-off sistem yang belum lunas.</p>
@@ -69,7 +100,12 @@
                         <tbody>
                             @foreach($openingPayables as $ob)
                                 <tr>
-                                    <td class="font-bold">{{ $ob->supplier?->name ?? '-' }}</td>
+                                    <td class="font-bold">
+                                        {{ $ob->supplier?->name ?? '-' }}
+                                        @if($ob->supplier?->code)
+                                            <span class="ml-1 font-mono text-[11px] text-slate-400">({{ $ob->supplier->code }})</span>
+                                        @endif
+                                    </td>
                                     <td class="font-mono text-xs text-teal-700">{{ $ob->reference_number ?: 'SALDO-AWAL' }}</td>
                                     <td>{{ $ob->due_date ? $ob->due_date->format('d/m/Y') : '—' }}</td>
                                     <td class="num">{{ rp($ob->amount) }}</td>
@@ -90,7 +126,7 @@
                         <h3 class="card-title">{{ $group->supplier->name }}</h3>
                         <p class="text-xs text-slate-500 font-mono">{{ $group->supplier->code }} · {{ $group->po_count }} PO belum lunas</p>
                     </div>
-                    <div class="flex flex-wrap gap-6 text-sm">
+                    <div class="flex flex-wrap gap-4 sm:gap-6 text-sm">
                         <div>
                             <span class="text-xs text-slate-500">Utang Diakui:</span>
                             <strong class="font-mono text-gunmetal">{{ rp($group->payable_total) }}</strong>
@@ -140,7 +176,7 @@
             @if(($openingPayables ?? collect())->isEmpty())
                 <div class="card">
                     <div class="card-body py-12 text-center text-slate-500">
-                        Tidak ada utang supplier yang belum lunas saat ini.
+                        Tidak ada utang supplier yang cocok dengan filter saat ini.
                     </div>
                 </div>
             @endif

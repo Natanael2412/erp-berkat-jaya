@@ -20,6 +20,7 @@ use App\Services\SalesService;
 use App\Support\Accounts;
 use Database\Seeders\FullYear2026Seeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -503,28 +504,27 @@ class PostReviewRevisionTest extends TestCase
 
     public function test_flexible_reports_balance_sheet_equilibrium_across_monthly_yearly_custom_and_pdf_export(): void
     {
+        Storage::fake('public');
         $this->seed(FullYear2026Seeder::class);
         $owner = User::where('role', 'owner')->firstOrFail();
         $this->actingAs($owner);
 
         $reports = app(ReportService::class);
 
-        // Verifikasi keseimbangan Neraca di mode Bulanan (Okt, Nov, Des 2026) & pemisahan Laba Rugi
-        $bsOct = $reports->balanceSheet('2026-10-31', 'monthly');
+        // Verifikasi keseimbangan Neraca di mode Bulanan (Nov & Des 2026) & Tahunan (2026)
         $bsNov = $reports->balanceSheet('2026-11-30', 'monthly');
         $bsDec = $reports->balanceSheet('2026-12-31', 'monthly');
         $bsYear = $reports->balanceSheet('2026-12-31', 'yearly');
 
-        foreach ([$bsOct, $bsNov, $bsDec, $bsYear] as $bs) {
+        foreach ([$bsNov, $bsDec, $bsYear] as $bs) {
             $this->assertTrue($bs['balanced']);
             $this->assertEqualsWithDelta($bs['total_assets'], $bs['total_liabilities'] + $bs['total_equity'], 0.001);
         }
 
-        // Pada November (mode bulanan), YTD s.d. bulan lalu = net income Oktober (karena Sep adalah OB tanpa P&L)
-        $isOct = $reports->incomeStatement('2026-10-01', '2026-10-31');
-        $isNov = $reports->incomeStatement('2026-11-01', '2026-11-30');
-        $this->assertEqualsWithDelta($isOct['net_income'], $bsNov['ytd_prior_earnings'], 0.01);
-        $this->assertEqualsWithDelta($isNov['net_income'], $bsNov['current_month_earnings'], 0.01);
+        // Pada Desember (mode bulanan), YTD s.d. bulan lalu = 0 (Nov 30 adalah OB tanpa P&L), dan Laba Bulan Berjalan = Laba Rugi Desember
+        $isDec = $reports->incomeStatement('2026-12-01', '2026-12-31');
+        $this->assertEqualsWithDelta(0.0, $bsDec['ytd_prior_earnings'], 0.01);
+        $this->assertEqualsWithDelta($isDec['net_income'], $bsDec['current_month_earnings'], 0.01);
 
         // Pada Tahunan 2026, ytd_earnings = total Laba Rugi Jan–Des 2026
         $isYear = $reports->incomeStatement('2026-01-01', '2026-12-31');
@@ -533,7 +533,7 @@ class PostReviewRevisionTest extends TestCase
         // Uji tampilan web & Export PDF untuk Bulanan, Tahunan, dan Kustom
         $kas = Account::where('code', Accounts::KAS)->firstOrFail();
 
-        $this->get(route('reports.balance-sheet', ['period_mode' => 'monthly', 'month' => 11, 'year' => 2026]))
+        $this->get(route('reports.balance-sheet', ['period_mode' => 'monthly', 'month' => 12, 'year' => 2026]))
             ->assertOk()
             ->assertSee('Laba Rugi Tahun Berjalan')
             ->assertSee('Laba Rugi Bulan Berjalan');
@@ -542,16 +542,16 @@ class PostReviewRevisionTest extends TestCase
             ->assertOk()
             ->assertSee('Laba Rugi Tahun Berjalan');
 
-        $this->get(route('reports.ledger', ['period_mode' => 'monthly', 'month' => 11, 'year' => 2026, 'account_id' => $kas->id]))
+        $this->get(route('reports.ledger', ['period_mode' => 'monthly', 'month' => 12, 'year' => 2026, 'account_id' => $kas->id]))
             ->assertOk()
             ->assertSee('SALDO AWAL PERIODE');
 
         foreach ([
-            route('reports.ledger', ['period_mode' => 'monthly', 'month' => 11, 'year' => 2026, 'account_id' => $kas->id, 'export' => 'pdf']),
-            route('reports.income-statement', ['period_mode' => 'monthly', 'month' => 11, 'year' => 2026, 'export' => 'pdf']),
-            route('reports.balance-sheet', ['period_mode' => 'monthly', 'month' => 11, 'year' => 2026, 'export' => 'pdf']),
+            route('reports.ledger', ['period_mode' => 'monthly', 'month' => 12, 'year' => 2026, 'account_id' => $kas->id, 'export' => 'pdf']),
+            route('reports.income-statement', ['period_mode' => 'monthly', 'month' => 12, 'year' => 2026, 'export' => 'pdf']),
+            route('reports.balance-sheet', ['period_mode' => 'monthly', 'month' => 12, 'year' => 2026, 'export' => 'pdf']),
             route('reports.balance-sheet', ['period_mode' => 'yearly', 'year' => 2026, 'export' => 'pdf']),
-            route('reports.balance-sheet', ['period_mode' => 'custom', 'start_date' => '2026-10-01', 'end_date' => '2026-11-15', 'export' => 'pdf']),
+            route('reports.balance-sheet', ['period_mode' => 'custom', 'start_date' => '2026-12-01', 'end_date' => '2026-12-13', 'export' => 'pdf']),
         ] as $pdfUrl) {
             $res = $this->get($pdfUrl);
             $res->assertOk();

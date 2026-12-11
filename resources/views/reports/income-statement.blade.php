@@ -26,7 +26,7 @@
             <p class="text-sm text-slate-500">Periode {{ \Carbon\Carbon::parse($from)->translatedFormat('d F Y') }} s/d {{ \Carbon\Carbon::parse($to)->translatedFormat('d F Y') }}</p>
         </div>
 
-        <div class="p-8 space-y-6">
+        <div class="p-4 sm:p-8 space-y-6">
             <div>
                 <h3 class="text-sm font-bold uppercase tracking-wider text-slate-400 mb-2 border-b border-slate-100 pb-1">Pendapatan Operasional</h3>
                 <div class="flex justify-between py-1.5 px-2 hover:bg-slate-50">

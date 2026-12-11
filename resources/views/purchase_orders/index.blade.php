@@ -1,6 +1,6 @@
 <x-app-layout>
     <x-slot name="header">
-        <div class="flex justify-between items-center w-full">
+        <div class="flex w-full flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">Purchase Orders (PO)</h2>
                 <p class="page-subtitle">Kelola pesanan pembelian barang ke pemasok (supplier).</p>
@@ -17,9 +17,9 @@
     <div class="card mb-6">
         <div class="card-header bg-slate-50">
             <form method="GET" action="{{ route('purchase-orders.index') }}" class="flex flex-wrap gap-3 items-end w-full">
-                <div>
+                <div class="w-full sm:w-40">
                     <label class="label">Status</label>
-                    <select name="status" class="input w-40">
+                    <select name="status" class="input w-full">
                         <option value="">Semua Status</option>
                         @foreach(\App\Models\PurchaseOrder::STATUSES as $val => $label)
                             <option value="{{ $val }}" {{ request('status') === $val ? 'selected' : '' }}>{{ $label }}</option>

@@ -3,11 +3,14 @@
 namespace App\Models;
 
 use App\Support\Accounts;
+use App\Traits\Auditable;
 use Illuminate\Database\Eloquent\Model;
 
 class Account extends Model
 {
-    protected $fillable = ['code', 'name', 'type', 'normal_balance', 'is_cash', 'is_active'];
+    use Auditable;
+
+    protected $fillable = ['code', 'name', 'type', 'normal_balance', 'is_cash', 'is_active', 'updated_by'];
 
     protected $casts = [
         'is_cash' => 'boolean',

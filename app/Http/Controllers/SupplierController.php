@@ -33,6 +33,8 @@ class SupplierController extends Controller
 
     public function edit(Supplier $supplier)
     {
+        $supplier->load('updater');
+
         return view('suppliers.form', compact('supplier'));
     }
 

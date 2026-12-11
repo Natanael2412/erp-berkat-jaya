@@ -1,9 +1,9 @@
 <x-app-layout>
     <x-slot name="header">
-        <div class="flex w-full items-center justify-between gap-3">
+        <div class="flex w-full flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="page-title">Modul Persediaan · Monitoring Produk &amp; Stok</h2>
-                <p class="page-subtitle">1 baris per produk (Total Stok, Karantina, Tersedia, HPP) dengan rincian Batch FIFO &amp; Write-Off.</p>
+                <p class="page-subtitle">1 baris per produk (Total Stok, Karantina, Tersedia, HPP) beserta rincian batch &amp; Write-Off.</p>
             </div>
             <a href="{{ route('products.create') }}" class="btn btn-primary" id="btn-add-product">
                 <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
@@ -69,7 +69,7 @@
             this.woModalOpen = true;
         },
         openProductWriteOff(product) {
-            this.woTitle = 'Write-off Auto-FIFO · ' + product.name;
+            this.woTitle = 'Write-off Stok · ' + product.name;
             this.woAction = product.write_off_product_url;
             this.woMaxQty = product.available_stock;
             this.woQty = 1;
@@ -89,9 +89,9 @@
                     <label class="label" for="q">Cari SKU / Nama</label>
                     <input id="q" type="text" name="q" value="{{ request('q') }}" class="input" placeholder="Contoh: kabel, LED, KBL-...">
                 </div>
-                <div>
+                <div class="w-full sm:w-48">
                     <label class="label" for="filter">Tampilkan</label>
-                    <select id="filter" name="filter" class="input w-48">
+                    <select id="filter" name="filter" class="input w-full">
                         <option value="">Produk aktif</option>
                         <option value="low" @selected(request('filter') === 'low')>Stok menipis</option>
                         <option value="inactive" @selected(request('filter') === 'inactive')>Nonaktif</option>
@@ -163,7 +163,7 @@
                                     <button type="button"
                                             @click="openBatches({{ $product->id }})"
                                             class="btn btn-secondary btn-sm">
-                                        Detail Batch FIFO ({{ $product->activeBatches->count() }})
+                                        Detail Batch ({{ $product->activeBatches->count() }})
                                     </button>
                                     <a href="{{ route('products.show', $product) }}" class="text-xs font-semibold text-teal-600 hover:text-teal-800">Kartu Stok</a>
                                     <a href="{{ route('products.edit', $product) }}" class="text-xs font-semibold text-slate-600 hover:text-gunmetal">Edit</a>
@@ -183,15 +183,15 @@
             <div class="border-t border-slate-200 p-4">{{ $products->links() }}</div>
         @endif
 
-        {{-- Modal Detail Batch FIFO --}}
+        {{-- Modal Detail Batch --}}
         <div x-cloak x-show="modalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @keydown.escape.window="modalOpen = false">
-            <div class="w-full max-w-4xl rounded-lg border border-slate-200 bg-white shadow-xl" @click.outside="modalOpen = false">
+            <div class="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl" @click.outside="modalOpen = false">
                 <template x-if="activeProduct">
                     <div>
                         <div class="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
                             <div>
                                 <h3 class="text-sm font-bold uppercase tracking-wider text-gunmetal">
-                                    Detail Batch FIFO · <span class="font-mono text-teal-700" x-text="activeProduct.sku"></span> — <span x-text="activeProduct.name"></span>
+                                    Detail Batch · <span class="font-mono text-teal-700" x-text="activeProduct.sku"></span> — <span x-text="activeProduct.name"></span>
                                 </h3>
                                 <p class="text-xs text-slate-500">
                                     Total: <strong x-text="activeProduct.total_stock"></strong> ·
@@ -255,7 +255,7 @@
                                         x-show="!activeProduct.has_roll && activeProduct.available_stock > 0"
                                         @click="openProductWriteOff(activeProduct)"
                                         class="btn btn-danger btn-sm">
-                                    Write-off Auto-FIFO
+                                    Write-off Stok
                                 </button>
                             </div>
                             <button type="button" @click="modalOpen = false" class="btn btn-secondary btn-sm">Tutup</button>
@@ -265,9 +265,9 @@
             </div>
         </div>
 
-        {{-- Modal Write-Off (Kabel Rol / Non-Kabel Auto-FIFO) --}}
+        {{-- Modal Write-Off (Kabel Rol / Non-Kabel) --}}
         <div x-cloak x-show="woModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @keydown.escape.window="woModalOpen = false">
-            <div class="w-full max-w-md rounded-lg border border-slate-200 bg-white shadow-xl" @click.outside="woModalOpen = false">
+            <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl" @click.outside="woModalOpen = false">
                 <div class="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
                     <h3 class="text-sm font-bold uppercase tracking-wider text-gunmetal" x-text="woTitle"></h3>
                     <button type="button" @click="woModalOpen = false" class="text-lg font-bold text-slate-400 hover:text-slate-700">&times;</button>
@@ -278,7 +278,7 @@
                         <label class="label">Qty Write-off (satuan dasar) <span class="text-red-500">*</span></label>
                         <input type="number" name="qty" x-model.number="woQty" min="1" :max="woMaxQty" step="1" :readonly="woFixedFull" class="input num" required>
                         <p class="hint" x-show="woFixedFull">Write-off rol kabel menolkan seluruh sisa tersedia rol (<strong x-text="woMaxQty"></strong>).</p>
-                        <p class="hint" x-show="!woFixedFull">Dipotong otomatis secara Auto-FIFO dari batch tertua (maks. stok tersedia: <strong x-text="woMaxQty"></strong>, tidak termasuk karantina).</p>
+                        <p class="hint" x-show="!woFixedFull">Dipotong otomatis dari batch tertua (maks. stok tersedia: <strong x-text="woMaxQty"></strong>, tidak termasuk karantina).</p>
                     </div>
                     <div>
                         <label class="label">Tanggal Write-off <span class="text-red-500">*</span></label>
