@@ -103,17 +103,22 @@ class AccountingIntegrityTest extends TestCase
         $this->assertEquals('completed', $po->fresh()->status);
         $this->assertEqualsWithDelta(600000, $this->bal(Accounts::UTANG_USAHA), 0.01);
 
-        // Jual 1 roll (50 m) berbasis Unified FIFO: mengambil rol tertua (saldo awal @ Rp 5.000/m) -> HPP = 50 x 5000 = 250.000
+        // Jual 1 roll (50 m): fisik memotong rol tertua (saldo awal), biaya memakai Moving Average (50 x 5.500 = 275.000)
+        $oldestBatch = $product->batches()->orderBy('received_date')->orderBy('id')->first();
         $this->actingAs(User::where('role', 'cashier')->first());
         $sale = $this->service(SalesService::class)->checkout([['product_unit_id' => $roll->id, 'qty' => 1]], 'cash', 400000);
 
         $this->assertEqualsWithDelta(320000, $sale->total(), 0.01);
         $this->assertEqualsWithDelta(80000, $sale->change(), 0.01);
+        $this->assertEquals(0, $oldestBatch->fresh()->remaining_qty);
+        $this->assertEquals('exhausted', $oldestBatch->fresh()->status);
         $this->assertEqualsWithDelta(150, (float) $product->fresh()->current_stock, 0.0001);
-        $this->assertEqualsWithDelta(250000, $this->bal(Accounts::HPP), 0.01);
-        // Sisa 1 rol @ 5.000 (250.000) + 2 rol @ 6.000 (600.000) = 850.000 / 150m = 5666.6667
-        $this->assertEqualsWithDelta(5666.6667, (float) $product->fresh()->current_hpp, 0.001);
-        $this->assertEqualsWithDelta(850000, $this->bal(Accounts::PERSEDIAAN), 0.01);
+        $this->assertEqualsWithDelta(5500, (float) $sale->items()->first()->hpp_at_sale, 0.0001);
+        $this->assertEqualsWithDelta(275000, $this->bal(Accounts::HPP), 0.01);
+        // Sisa 150m tetap memakai Moving Average Rp 5.500/m -> nilai persediaan = 150 x 5.500 = 825.000
+        $this->assertEqualsWithDelta(5500, (float) $product->fresh()->current_hpp, 0.0001);
+        $this->assertEqualsWithDelta(825000, $this->bal(Accounts::PERSEDIAAN), 0.01);
+        $this->assertEqualsWithDelta(825000, $product->fresh()->stockValue(), 0.01);
         $this->assertEqualsWithDelta(320000, $this->bal(Accounts::PENJUALAN), 0.01);
         $this->assertEqualsWithDelta(320000, $this->bal(Accounts::KAS), 0.01);
     }

@@ -132,7 +132,7 @@
                         <th class="text-right">Sisa Fisik</th>
                         <th class="text-right">Karantina</th>
                         <th class="text-right">Tersedia</th>
-                        <th class="text-right">Unit Cost / {{ $product->baseUnit->name }}</th>
+                        <th class="text-right">Harga Beli Batch / {{ $product->baseUnit->name }}</th>
                         <th class="text-center">Status</th>
                         @if ($isCable)
                             <th class="text-right no-print">Aksi</th>

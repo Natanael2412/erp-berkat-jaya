@@ -264,15 +264,14 @@ class FinalSmokeTest extends TestCase
         $this->assertTrue($reports->trialBalance($asOfMax)['balanced'], 'Neraca Saldo tidak seimbang');
         $this->assertTrue($reports->balanceSheet($asOfMax)['balanced'], 'Neraca tidak seimbang');
 
-        // 3. Persediaan buku besar (1-1300) == SUM(current_stock * current_hpp) == SUM(batch remaining_qty * unit_cost)
-        $stockValue = Product::all()->sum(fn (Product $p) => $p->stockValue());
-        $batchValue = ProductBatch::where('status', 'active')
-            ->where('remaining_qty', '>', 0)
-            ->get()
-            ->sum(fn (ProductBatch $b) => (int) $b->remaining_qty * (float) $b->unit_cost);
+        // 3. Persediaan buku besar (1-1300) == SUM(stockValue() Moving Average) & kuantitas fisik == total batch aktif
+        $stockValue = round(Product::all()->sum(fn (Product $p) => $p->stockValue()), 2);
         $invLedger = Account::where('code', Accounts::PERSEDIAAN)->firstOrFail()->balance();
-        $this->assertEqualsWithDelta($stockValue, $invLedger, 0.01, 'Nilai kartu stok != saldo akun 1-1300');
-        $this->assertEqualsWithDelta($batchValue, $invLedger, 0.01, 'Nilai sub-ledger batch != saldo akun 1-1300');
+        $this->assertEqualsWithDelta($stockValue, $invLedger, 0.001, 'Nilai kartu stok (Moving Average) != saldo akun 1-1300');
+        foreach (Product::all() as $product) {
+            $activeBatchQty = (int) $product->activeBatches()->sum('remaining_qty');
+            $this->assertEquals((int) round((float) $product->current_stock), $activeBatchQty, "Stok fisik {$product->sku} tidak sinkron dengan batch aktif");
+        }
 
         // 4. Total sisa utang PO terbuka + sisa Utang Saldo Awal == saldo akun 2-1100 (Utang Usaha)
         $openPayables = PurchaseOrder::with(PurchaseOrder::SUMMARY_RELATIONS)

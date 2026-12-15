@@ -215,6 +215,8 @@ class ProductService
                 ]);
             }
 
+            $valueBefore = $product->stockValue();
+
             $batch->remaining_qty -= $qtyToCut;
             $batch->written_off_at = now();
             $batch->written_off_by = auth()->id();
@@ -223,8 +225,7 @@ class ProductService
             $batch->save();
 
             $txDate = $date ?? now()->toDateString();
-            $unitCost = (float) $batch->unit_cost;
-            $residual = $this->inventory->stockOutAtCost($product, $qtyToCut, $unitCost, 'write_off', $batch, $txDate, $batch->id, $reason);
+            $this->inventory->stockOutAtAverage($product, $qtyToCut, 'write_off', $batch, $txDate, $batch->id, $reason);
 
             $movement = StockMovement::where('product_id', $product->id)
                 ->where('product_batch_id', $batch->id)
@@ -232,7 +233,7 @@ class ProductService
                 ->latest('id')
                 ->firstOrFail();
 
-            $lossValue = round(($qtyToCut * $unitCost) + $residual, 2);
+            $lossValue = round($valueBefore - $product->stockValue(), 2);
             $unitName = $product->baseUnit?->name ?? 'Unit';
             if ($lossValue > 0) {
                 $this->journal->post($txDate, "Write-off batch {$batch->batch_sku} ({$qtyToCut} {$unitName}): {$reason}", [
@@ -291,9 +292,8 @@ class ProductService
             }
 
             $txDate = $date ?? now()->toDateString();
+            $valueBefore = $product->stockValue();
             $remainingToCut = $qty;
-            $totalLossRaw = 0.0;
-            $residual = 0.0;
             $movements = collect();
 
             foreach ($batches as $batch) {
@@ -316,8 +316,7 @@ class ProductService
                 }
                 $batch->save();
 
-                $unitCost = (float) $batch->unit_cost;
-                $residual += $this->inventory->stockOutAtCost($product, $cut, $unitCost, 'write_off', $batch, $txDate, $batch->id, $reason);
+                $this->inventory->stockOutAtAverage($product, $cut, 'write_off', $batch, $txDate, $batch->id, $reason);
 
                 $movement = StockMovement::where('product_id', $product->id)
                     ->where('product_batch_id', $batch->id)
@@ -328,14 +327,13 @@ class ProductService
                     $movements->push($movement);
                 }
 
-                $totalLossRaw += $cut * $unitCost;
                 $remainingToCut -= $cut;
             }
 
-            $lossValue = round($totalLossRaw + $residual, 2);
+            $lossValue = round($valueBefore - $product->stockValue(), 2);
             $unitName = $product->baseUnit?->name ?? 'Unit';
             if ($lossValue > 0) {
-                $this->journal->post($txDate, "Write-off FIFO {$product->sku} - {$product->name} ({$qty} {$unitName}): {$reason}", [
+                $this->journal->post($txDate, "Write-off stok {$product->sku} - {$product->name} ({$qty} {$unitName}): {$reason}", [
                     ['account' => Accounts::BEBAN_WRITEOFF, 'debit' => $lossValue],
                     ['account' => Accounts::PERSEDIAAN, 'credit' => $lossValue],
                 ], $product);

@@ -285,22 +285,28 @@ class PostBimbinganRevisionTest extends TestCase
         $nonCable = Product::where('sku', 'LMP-LED-12W')->firstOrFail();
         $cable = Product::where('sku', 'KBL-NYM-2X15')->firstOrFail();
 
-        // Daftar produk memakai tombol & modal "Detail Batch" tanpa label FIFO
+        // Daftar produk memakai tombol & modal "Detail Batch" + kolom "Harga Beli Batch" tanpa label FIFO / Unit Cost
         $this->get(route('products.index'))
             ->assertOk()
             ->assertSee('Detail Batch (')
+            ->assertSee('Harga Beli Batch')
+            ->assertDontSee('Unit Cost')
             ->assertDontSee('FIFO');
 
-        // Detail produk non-kabel memakai "Detail Batch" tanpa label FIFO
+        // Detail produk non-kabel memakai "Detail Batch" & "Harga Beli Batch" tanpa label FIFO
         $this->get(route('products.show', $nonCable))
             ->assertOk()
             ->assertSee('Detail Batch')
+            ->assertSee('Harga Beli Batch')
+            ->assertDontSee('Unit Cost')
             ->assertDontSee('FIFO');
 
-        // Detail produk kabel memakai "Detail Batch · Daftar Rol Fisik" tanpa label FIFO
+        // Detail produk kabel memakai "Detail Batch · Daftar Rol Fisik" & "Harga Beli Batch" tanpa label FIFO
         $this->get(route('products.show', $cable))
             ->assertOk()
             ->assertSee('Detail Batch · Daftar Rol Fisik')
+            ->assertSee('Harga Beli Batch')
+            ->assertDontSee('Unit Cost')
             ->assertDontSee('FIFO');
     }
 
@@ -368,13 +374,16 @@ class PostBimbinganRevisionTest extends TestCase
         $this->assertTrue($bs['balanced']);
         $this->assertEqualsWithDelta($bs['total_assets'], $bs['total_liabilities'] + $bs['total_equity'], 0.001);
 
-        // Rekonsiliasi sub-ledger Persediaan & Utang Usaha tepat Rp 0
+        // Rekonsiliasi Persediaan (1-1300 vs total stockValue() Moving Average) & sinkronisasi stok fisik batch
         $invLedger = Account::where('code', Accounts::PERSEDIAAN)->firstOrFail()->balance();
-        $batchTotal = ProductBatch::where('status', 'active')
+        $stockValueTotal = round(Product::all()->sum(fn (Product $p) => $p->stockValue()), 2);
+        $this->assertEqualsWithDelta($invLedger, $stockValueTotal, 0.001);
+
+        $totalProductStock = (int) round((float) Product::sum('current_stock'));
+        $totalActiveBatchQty = (int) ProductBatch::where('status', 'active')
             ->where('remaining_qty', '>', 0)
-            ->get()
-            ->sum(fn (ProductBatch $b) => (int) $b->remaining_qty * (float) $b->unit_cost);
-        $this->assertEqualsWithDelta($invLedger, $batchTotal, 0.001);
+            ->sum('remaining_qty');
+        $this->assertEquals($totalProductStock, $totalActiveBatchQty);
 
         $apLedger = Account::where('code', Accounts::UTANG_USAHA)->firstOrFail()->balance();
         $poOpen = PurchaseOrder::with(PurchaseOrder::SUMMARY_RELATIONS)
@@ -386,5 +395,57 @@ class PostBimbinganRevisionTest extends TestCase
             ->get()
             ->sum(fn ($i) => $i->remainingAmount());
         $this->assertEqualsWithDelta($apLedger, $poOpen + $obOpen, 0.001);
+    }
+
+    public function test_buy_higher_price_then_sell_one_unit_cuts_oldest_batch_physically_and_posts_moving_average_cogs(): void
+    {
+        $owner = User::where('role', 'owner')->firstOrFail();
+        $cashier = User::where('role', 'cashier')->firstOrFail();
+        $this->actingAs($owner);
+
+        $u = Unit::pluck('id', 'code');
+        $product = app(ProductService::class)->create([
+            'sku' => 'AVG-SIM-01',
+            'name' => 'Stop Kontak Simulasi Moving Average',
+            'base_unit_id' => $u['PCS'],
+            'base_selling_price' => 30_000,
+        ]);
+        $pcs = $product->baseProductUnit();
+        $purchases = app(PurchaseService::class);
+
+        // Beli batch 1: 10 pcs @ Rp 10.000
+        $po1 = $purchases->createOrder([
+            'supplier_id' => Supplier::firstOrFail()->id,
+            'order_date' => '2026-12-01',
+            'items' => [['product_unit_id' => $pcs->id, 'qty_ordered' => 10, 'unit_price' => 10_000]],
+        ]);
+        $purchases->receive($po1, '2026-12-01', [$po1->items()->first()->id => ['qty_received' => 10, 'qty_rejected' => 0]]);
+
+        // Beli batch 2 dengan harga baru lebih tinggi: 10 pcs @ Rp 16.000 -> Moving Average baru = Rp 13.000
+        $po2 = $purchases->createOrder([
+            'supplier_id' => Supplier::firstOrFail()->id,
+            'order_date' => '2026-12-05',
+            'items' => [['product_unit_id' => $pcs->id, 'qty_ordered' => 10, 'unit_price' => 16_000]],
+        ]);
+        $purchases->receive($po2, '2026-12-05', [$po2->items()->first()->id => ['qty_received' => 10, 'qty_rejected' => 0]]);
+
+        [$batchOldest, $batchNewest] = ProductBatch::where('product_id', $product->id)
+            ->orderBy('received_date')
+            ->orderBy('id')
+            ->get();
+
+        $this->assertEqualsWithDelta(13_000, (float) $product->fresh()->current_hpp, 0.0001);
+
+        // Jual 1 unit di POS -> fisik wajib memotong batch tertua, namun HPP & Persediaan memakai Moving Average baru (Rp 13.000)
+        $this->actingAs($cashier);
+        $sale = app(SalesService::class)->checkout([['product_unit_id' => $pcs->id, 'qty' => 1]], 'cash', 50_000);
+
+        $this->assertEquals(9, $batchOldest->fresh()->remaining_qty, 'Stok fisik wajib memotong batch tertua');
+        $this->assertEquals(10, $batchNewest->fresh()->remaining_qty, 'Batch baru tidak boleh terpotong lebih dulu');
+        $this->assertEqualsWithDelta(13_000, (float) $sale->items()->firstOrFail()->hpp_at_sale, 0.0001);
+        $this->assertEqualsWithDelta(13_000, Account::where('code', Accounts::HPP)->firstOrFail()->balance(), 0.001);
+        $this->assertEqualsWithDelta(247_000, Account::where('code', Accounts::PERSEDIAAN)->firstOrFail()->balance(), 0.001);
+        $this->assertEqualsWithDelta(247_000, $product->fresh()->stockValue(), 0.001);
+        $this->assertTrue(app(ReportService::class)->balanceSheet('2026-12-31', 'monthly')['balanced']);
     }
 }

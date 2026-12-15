@@ -12,7 +12,9 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Mesin persediaan terpadu berbasis Unified product_batches (FIFO) + kartu stok + cache HPP rata-rata tertimbang.
+ * Mesin persediaan terpadu dengan pemisahan arus fisik dan arus biaya (SAK EMKM / PSAK 14):
+ * - Arus fisik: pelacakan & pemotongan Unified product_batches (Auto-FIFO non-kabel, rol fisik kabel, karantina).
+ * - Arus biaya (akuntansi): Perpetual Moving Average (Rata-Rata Bergerak) pada products.current_hpp.
  *
  * Semua method mengasumsikan baris produk SUDAH di-lock lewat lockProducts()
  * di dalam DB::transaction() (pessimistic locking).
@@ -121,31 +123,7 @@ class InventoryService
     }
 
     /**
-     * Hitung ulang stok & HPP rata-rata tertimbang dari seluruh batch aktif produk.
-     *
-     * @return array{0: float, 1: float, 2: float}|null [qty, hpp, totalValue]
-     */
-    public function recalculateFromBatches(Product $product): ?array
-    {
-        if (! ProductBatch::where('product_id', $product->id)->exists()) {
-            return null;
-        }
-
-        $activeBatches = ProductBatch::where('product_id', $product->id)
-            ->where('status', 'active')
-            ->where('remaining_qty', '>', 0)
-            ->get(['remaining_qty', 'unit_cost']);
-
-        $newQty = (float) $activeBatches->sum('remaining_qty');
-        $totalVal = (float) $activeBatches->sum(fn ($b) => (int) $b->remaining_qty * (float) $b->unit_cost);
-        $newHpp = $newQty > 0 ? round($totalVal / $newQty, 4) : 0.0;
-
-        return [$newQty, $newHpp, $totalVal];
-    }
-
-    /**
-     * Barang masuk. Jika produk berbasis batch, saldo dan HPP disinkronkan langsung dari batch aktif
-     * (dengan catatan batch terkait sudah disimpan sebelum memanggil stockIn).
+     * Barang masuk: selalu hitung ulang HPP menggunakan Perpetual Moving Average (rata-rata bergerak tertimbang).
      */
     public function stockIn(
         Product $product,
@@ -161,23 +139,19 @@ class InventoryService
             throw new \DomainException('Qty masuk harus lebih dari 0.');
         }
 
-        $calc = $batchId !== null ? $this->recalculateFromBatches($product) : null;
-        if ($calc !== null) {
-            [$newQty, $newHpp] = $calc;
-        } else {
-            $oldQty = (float) $product->current_stock;
-            $oldHpp = (float) $product->current_hpp;
-            $newQty = round($oldQty + $qtyBase, 4);
-            $newHpp = $newQty > 0
-                ? round((($oldQty * $oldHpp) + ($qtyBase * $unitCost)) / $newQty, 4)
-                : round($unitCost, 4);
-        }
+        $oldQty = (float) $product->current_stock;
+        $oldHpp = (float) $product->current_hpp;
+        $newQty = round($oldQty + $qtyBase, 4);
+        $newHpp = $newQty > 0
+            ? round((($oldQty * $oldHpp) + ($qtyBase * $unitCost)) / $newQty, 4)
+            : round($unitCost, 4);
 
         return $this->apply($product, $newQty, $newHpp, $type, $source, $date, $qtyBase, 0, $unitCost, $batchId, $notes);
     }
 
     /**
-     * Barang keluar dengan HPP rata-rata saat ini (untuk kompatibilitas non-batch).
+     * Barang keluar dengan Perpetual Moving Average (penjualan POS & write-off).
+     * Mempertahankan current_hpp selama stok tersisa > 0, dan menolkan current_hpp ketika stok habis.
      */
     public function stockOutAtAverage(
         Product $product,
@@ -192,17 +166,17 @@ class InventoryService
 
         $hpp = (float) $product->current_hpp;
         $newQty = round((float) $product->current_stock - $qtyBase, 4);
+        $newHpp = $newQty > 0 ? $hpp : 0.0;
 
-        $this->apply($product, $newQty, $hpp, $type, $source, $date, 0, $qtyBase, $hpp, $batchId, $notes);
+        $this->apply($product, $newQty, $newHpp, $type, $source, $date, 0, $qtyBase, $hpp, $batchId, $notes);
 
         return $hpp;
     }
 
     /**
-     * Barang keluar dengan biaya spesifik batch (penjualan FIFO, write-off, retur pembelian).
-     * Pastikan perubahan remaining_qty batch SUDAH disimpan ke DB sebelum memanggil method ini.
-     *
-     * @return float Selisih nilai (0.0 untuk stok berbasis Unified product_batches)
+     * Barang keluar dengan biaya spesifik PO (khusus retur pembelian di PurchaseService).
+     * Mengurangi nilai persediaan sebesar nilai retur PO, menghitung ulang Moving Average untuk stok tersisa,
+     * dan mengembalikan selisih/residual pembulatan akurat untuk akun 5-1200 (SELISIH_PERSEDIAAN).
      */
     public function stockOutAtCost(
         Product $product,
@@ -216,26 +190,22 @@ class InventoryService
     ): float {
         $this->assertAvailable($product, $qtyBase);
 
-        $calc = $batchId !== null ? $this->recalculateFromBatches($product) : null;
-        if ($calc !== null) {
-            [$newQty, $newHpp] = $calc;
-            $residual = 0.0;
-        } else {
-            $oldQty = (float) $product->current_stock;
-            $remainingValue = ($oldQty * (float) $product->current_hpp) - ($qtyBase * $unitCost);
-            $newQty = round($oldQty - $qtyBase, 4);
+        $oldQty = (float) $product->current_stock;
+        $oldStockValue = $product->stockValue();
+        $outCostValue = round($qtyBase * $unitCost, 2);
+        $remainingValue = round($oldStockValue - $outCostValue, 2);
+        $newQty = round($oldQty - $qtyBase, 4);
 
-            $targetValue = $newQty > 0 ? max(0, $remainingValue) : 0;
-            $newHpp = $newQty > 0 ? round($targetValue / $newQty, 4) : 0;
-            $residual = round($remainingValue - $targetValue, 2);
-            if (abs($residual) < 0.01) {
-                $residual = 0.0;
-            }
-        }
+        $targetValue = $newQty > 0 ? max(0.0, $remainingValue) : 0.0;
+        $newHpp = $newQty > 0 ? round($targetValue / $newQty, 4) : 0.0;
 
         $this->apply($product, $newQty, $newHpp, $type, $source, $date, 0, $qtyBase, $unitCost, $batchId, $notes);
 
-        return $residual;
+        $newStockValue = $product->stockValue();
+        $actualInventoryReduction = round($oldStockValue - $newStockValue, 2);
+        $residual = round($actualInventoryReduction - $outCostValue, 2);
+
+        return abs($residual) < 0.005 ? 0.0 : $residual;
     }
 
     public function writeOffBatch(ProductBatch $batch, ?int $qty = null, string $reason = '', ?string $date = null): StockMovement

@@ -270,8 +270,8 @@ class PostReviewRevisionTest extends TestCase
         } catch (ValidationException) {
         }
 
-        // Write-Off Auto-FIFO 9 Pcs: harus memotong 6 Pcs dari Batch 1 (@ 30.000, melewati 4 karantina!) + 3 Pcs dari Batch 2 (@ 40.000)
-        // Total beban write-off = (6 * 30.000) + (3 * 40.000) = 180.000 + 120.000 = 300.000
+        // Write-Off 9 Pcs: fisik memotong 6 Pcs dari Batch 1 (melewati 4 karantina!) + 3 Pcs dari Batch 2
+        // Biaya Moving Average: ((10 * 30.000) + (10 * 40.000)) / 20 = 35.000 -> Beban Write-Off = 9 * 35.000 = 315.000
         $movements = app(ProductService::class)->writeOffProductFifo($product, 9, 'Rusak terkena banjir gudang', '2026-10-12');
         $this->assertCount(2, $movements);
 
@@ -283,10 +283,14 @@ class PostReviewRevisionTest extends TestCase
         $this->assertEquals(7, $b2->remaining_qty);
         $this->assertEquals(7, $b2->available_qty);
 
-        $this->assertEqualsWithDelta(300000, $this->bal(Accounts::BEBAN_WRITEOFF), 0.01);
-        $this->assertEqualsWithDelta(400000, $this->bal(Accounts::PERSEDIAAN), 0.01); // 4*30.000 + 7*40.000 = 400.000
-        $this->assertEqualsWithDelta(400000, $product->fresh()->stockValue(), 1.0);
+        $this->assertEqualsWithDelta(315000, $this->bal(Accounts::BEBAN_WRITEOFF), 0.01);
+        $this->assertEqualsWithDelta(385000, $this->bal(Accounts::PERSEDIAAN), 0.01); // 11 * 35.000 = 385.000
+        $this->assertEqualsWithDelta(35000, (float) $product->fresh()->current_hpp, 0.0001);
+        $this->assertEqualsWithDelta(385000, $product->fresh()->stockValue(), 0.01);
         $this->assertEquals('Rusak terkena banjir gudang', $movements->first()->notes);
+        $woJournal = Journal::where('source_type', Product::class)->where('source_id', $product->id)->latest('id')->firstOrFail();
+        $this->assertStringStartsWith('Write-off stok ', $woJournal->description);
+        $this->assertStringNotContainsString('Write-off FIFO', $woJournal->description);
     }
 
     public function test_non_cable_pos_auto_fifo_crossing_batches_and_exact_batch_void_restoration(): void
@@ -320,12 +324,14 @@ class PostReviewRevisionTest extends TestCase
 
         [$b1, $b2] = ProductBatch::where('product_id', $product->id)->orderBy('received_date')->orderBy('id')->get();
 
-        // Jual 8 Pcs -> Auto-FIFO: 5 Pcs dari b1 (@ 20.000 = 100.000) + 3 Pcs dari b2 (@ 30.000 = 90.000) = 190.000
+        // Jual 8 Pcs -> Fisik Auto-FIFO: 5 Pcs dari b1 + 3 Pcs dari b2; Biaya Moving Average: ((5*20.000)+(5*30.000))/10 = 25.000 -> HPP = 8 * 25.000 = 200.000
         $sale = app(SalesService::class)->checkout([['product_unit_id' => $pcs->id, 'qty' => 8]], 'cash', 500000);
         $saleItem = $sale->items()->firstOrFail();
         $this->assertNull($saleItem->product_batch_id, 'Penjualan lintas beberapa batch menyimpan product_batch_id = null');
-        $this->assertEqualsWithDelta(190000 / 8, (float) $saleItem->hpp_at_sale, 0.001);
-        $this->assertEqualsWithDelta(190000, $this->bal(Accounts::HPP), 0.01);
+        $this->assertEqualsWithDelta(25000, (float) $saleItem->hpp_at_sale, 0.001);
+        $this->assertEqualsWithDelta(200000, $this->bal(Accounts::HPP), 0.01);
+        $this->assertEqualsWithDelta(50000, $this->bal(Accounts::PERSEDIAAN), 0.01);
+        $this->assertEqualsWithDelta(50000, $product->fresh()->stockValue(), 0.01);
         $this->assertEquals(0, $b1->fresh()->remaining_qty);
         $this->assertEquals('exhausted', $b1->fresh()->status);
         $this->assertEquals(2, $b2->fresh()->remaining_qty);
@@ -335,14 +341,19 @@ class PostReviewRevisionTest extends TestCase
             ->where('type', 'sale')
             ->get();
         $this->assertCount(2, $saleMovements);
+        foreach ($saleMovements as $sm) {
+            $this->assertEqualsWithDelta(25000, (float) $sm->unit_cost, 0.001);
+        }
 
-        // Void penjualan -> harus memulihkan 5 ke b1 (status kembali active!) dan 3 ke b2
-        app(SalesService::class)->void($sale, 'Batal tes FIFO');
+        // Void penjualan -> harus memulihkan 5 ke b1 (status kembali active!) dan 3 ke b2, serta memulihkan HPP & Persediaan
+        app(SalesService::class)->void($sale, 'Batal tes lintas batch');
         $this->assertEquals(5, $b1->fresh()->remaining_qty);
         $this->assertEquals('active', $b1->fresh()->status);
         $this->assertEquals(5, $b2->fresh()->remaining_qty);
         $this->assertEqualsWithDelta(0, $this->bal(Accounts::HPP), 0.01);
+        $this->assertEqualsWithDelta(25000, (float) $product->fresh()->current_hpp, 0.001);
         $this->assertEqualsWithDelta(250000, $this->bal(Accounts::PERSEDIAAN), 0.01);
+        $this->assertEqualsWithDelta(250000, $product->fresh()->stockValue(), 0.01);
     }
 
     public function test_opening_balance_draft_lock_immutability_and_settlement_workflow(): void

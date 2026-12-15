@@ -218,7 +218,7 @@
                                                 <th class="text-right">Remaining</th>
                                                 <th class="text-right">Karantina</th>
                                                 <th class="text-right">Tersedia</th>
-                                                <th class="text-right">Unit Cost</th>
+                                                <th class="text-right">Harga Beli Batch</th>
                                                 <th class="text-right" x-show="activeProduct.has_roll">Aksi</th>
                                             </tr>
                                         </thead>

@@ -177,6 +177,7 @@ class PurchaseService
             );
             $products->load('units.unit');
 
+            $stockValBefore = round($products->sum(fn (Product $p) => $p->stockValue()), 2);
             $totalValue = 0.0;
             foreach ($toProcess as [$item, $received, $rejected]) {
                 $grItem = $gr->items()->create([
@@ -231,11 +232,22 @@ class PurchaseService
             }
 
             $totalValue = round($totalValue, 2);
+            $stockValAfter = round($products->sum(fn (Product $p) => $p->stockValue()), 2);
+            $inventoryInTotal = round($stockValAfter - $stockValBefore, 2);
+
             if ($totalValue > 0) {
-                $this->journal->post($date, "Penerimaan barang {$gr->gr_number} atas {$po->po_number}", [
-                    ['account' => Accounts::PERSEDIAAN, 'debit' => $totalValue],
+                $jLines = [
+                    ['account' => Accounts::PERSEDIAAN, 'debit' => $inventoryInTotal],
                     ['account' => Accounts::UTANG_USAHA, 'credit' => $totalValue],
-                ], $gr);
+                ];
+                $roundingDiff = round($totalValue - $inventoryInTotal, 2);
+                if ($roundingDiff > 0) {
+                    $jLines[] = ['account' => Accounts::SELISIH_PERSEDIAAN, 'debit' => $roundingDiff, 'memo' => 'Pembulatan HPP rata-rata'];
+                } elseif ($roundingDiff < 0) {
+                    $jLines[] = ['account' => Accounts::SELISIH_PERSEDIAAN, 'credit' => abs($roundingDiff), 'memo' => 'Pembulatan HPP rata-rata'];
+                }
+
+                $this->journal->post($date, "Penerimaan barang {$gr->gr_number} atas {$po->po_number}", $jLines, $gr);
             }
 
             $po->load('items.receiptItems');

@@ -13,11 +13,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Siklus penjualan (outbound / POS) berbasis Unified product_batches (FIFO):
- * - Seluruh validasi stok wajib mengecek available_qty (remaining_qty - quarantined_qty).
- * - Kabel: kasir memilih batch rol fisik (tidak boleh gabung lintas rol dalam 1 potongan).
- * - Non-Kabel: potong otomatis secara Auto-FIFO dari batch aktif tertua (received_date ASC, id ASC).
- * - Void: membaca stock_movements penjualan untuk mengembalikan qty persis ke batch asal.
+ * Siklus penjualan (outbound / POS) dengan pemisahan arus fisik dan arus biaya:
+ * - Arus fisik: validasi available_qty (remaining_qty - quarantined_qty), pilih rol fisik kabel, Auto-FIFO batch non-kabel.
+ * - Arus biaya: Perpetual Moving Average (products.current_hpp); jurnal HPP & Persediaan dari selisih stockValue().
+ * - Void: mengembalikan remaining_qty persis ke batch asal, memulihkan stok memakai unit_cost (Moving Average saat jual), dan membalik jurnal.
  */
 class SalesService
 {
@@ -219,18 +218,16 @@ class SalesService
             ]);
 
             $cogs = 0.0;
-            $residual = 0.0;
             foreach ($resolvedLines as $l) {
                 $unit = $l['unit'];
                 $product = $products[$unit->product_id];
-                $baseQty = (int) $l['base_qty'];
-                $lineTotalCost = 0.0;
+                $hppAtSale = round((float) $product->current_hpp, 4);
+                $valueBefore = $product->stockValue();
 
                 foreach ($l['cuts'] as $cutRow) {
                     /** @var ProductBatch $batch */
                     $batch = $cutRow['batch'];
                     $cutQty = (int) $cutRow['qty_base'];
-                    $unitCost = (float) $batch->unit_cost;
 
                     $batch->remaining_qty -= $cutQty;
                     if ($batch->remaining_qty <= 0) {
@@ -238,11 +235,11 @@ class SalesService
                     }
                     $batch->save();
 
-                    $residual += $this->inventory->stockOutAtCost($product, $cutQty, $unitCost, 'sale', $sale, $now, $batch->id);
-                    $lineTotalCost += $cutQty * $unitCost;
+                    $this->inventory->stockOutAtAverage($product, $cutQty, 'sale', $sale, $now, $batch->id);
                 }
 
-                $hppAtSale = $baseQty > 0 ? round($lineTotalCost / $baseQty, 4) : 0.0;
+                $valueAfter = $product->stockValue();
+                $lineCogs = round($valueBefore - $valueAfter, 2);
                 $singleBatchId = count($l['cuts']) === 1 ? $l['cuts'][0]['batch']->id : null;
 
                 $sale->items()->create([
@@ -253,9 +250,8 @@ class SalesService
                     'unit_price' => $unit->selling_price,
                     'hpp_at_sale' => $hppAtSale,
                 ]);
-                $cogs += round($lineTotalCost, 2);
+                $cogs = round($cogs + $lineCogs, 2);
             }
-            $cogs = round($cogs + $residual, 2);
 
             $cashAccount = Accounts::forPaymentMethod($paymentMethod);
             $journalLines = [
@@ -296,6 +292,7 @@ class SalesService
 
             if ($saleMovements->isNotEmpty()) {
                 $products = $this->inventory->lockProducts($saleMovements->pluck('product_id')->all());
+                $stockValBefore = round($products->sum(fn ($p) => $p->stockValue()), 2);
 
                 foreach ($saleMovements as $m) {
                     $qty = (int) round((float) $m->qty_out);
@@ -325,10 +322,12 @@ class SalesService
                         "Void {$sale->invoice_number}: {$reason}",
                     );
                 }
+                $stockValAfter = round($products->sum(fn ($p) => $p->stockValue()), 2);
             } else {
                 // Fallback untuk data lama yang mungkin tidak memiliki stock_movements ber-batch
                 $sale->load('items.productUnit');
                 $products = $this->inventory->lockProducts($sale->items->map(fn ($i) => $i->productUnit->product_id)->all());
+                $stockValBefore = round($products->sum(fn ($p) => $p->stockValue()), 2);
 
                 foreach ($sale->items as $item) {
                     $baseQty = (int) round($item->baseQty());
@@ -354,10 +353,32 @@ class SalesService
                         "Void {$sale->invoice_number}: {$reason}",
                     );
                 }
+                $stockValAfter = round($products->sum(fn ($p) => $p->stockValue()), 2);
             }
 
-            $original = $sale->journals()->whereNull('reversal_of_id')->firstOrFail();
+            $original = $sale->journals()->with('lines.account')->whereNull('reversal_of_id')->firstOrFail();
             $this->journal->reverse($original, $now, "Batal penjualan {$sale->invoice_number}: {$reason}", $sale);
+
+            $reversedInvDebit = round(
+                $original->lines
+                    ->filter(fn ($l) => $l->account?->code === Accounts::PERSEDIAAN)
+                    ->sum(fn ($l) => (float) $l->credit - (float) $l->debit),
+                2
+            );
+            $actualInvIncrease = round($stockValAfter - $stockValBefore, 2);
+            $voidDiff = round($actualInvIncrease - $reversedInvDebit, 2);
+            if (abs($voidDiff) >= 0.01) {
+                $adjLines = $voidDiff > 0
+                    ? [
+                        ['account' => Accounts::PERSEDIAAN, 'debit' => $voidDiff, 'memo' => 'Pembulatan HPP rata-rata void'],
+                        ['account' => Accounts::SELISIH_PERSEDIAAN, 'credit' => $voidDiff, 'memo' => 'Pembulatan HPP rata-rata void'],
+                    ]
+                    : [
+                        ['account' => Accounts::SELISIH_PERSEDIAAN, 'debit' => abs($voidDiff), 'memo' => 'Pembulatan HPP rata-rata void'],
+                        ['account' => Accounts::PERSEDIAAN, 'credit' => abs($voidDiff), 'memo' => 'Pembulatan HPP rata-rata void'],
+                    ];
+                $this->journal->post($now, "Penyesuaian pembulatan void {$sale->invoice_number}", $adjLines, $sale);
+            }
 
             AuditLog::withoutAuditing(function () use ($sale, $now, $reason) {
                 $sale->update([
