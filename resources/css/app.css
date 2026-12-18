@@ -3,9 +3,64 @@
 @tailwind utilities;
 
 @layer base {
-    html { -webkit-font-smoothing: antialiased; }
+    html {
+        -webkit-font-smoothing: antialiased;
+        scroll-behavior: smooth;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        html {
+            scroll-behavior: auto;
+        }
+    }
+
     [x-cloak] { display: none !important; }
     input[type=number]::-webkit-inner-spin-button { opacity: .4; }
+
+    /* Seamless modern scrollbar (tanpa tombol panah klasik Windows) */
+    ::-webkit-scrollbar {
+        width: 7px;
+        height: 7px;
+    }
+
+    ::-webkit-scrollbar-button {
+        display: none;
+        width: 0;
+        height: 0;
+    }
+
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+        background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+        background-color: rgba(100, 116, 139, 0.35);
+        border-radius: 9999px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+        background-color: rgba(13, 148, 136, 0.7);
+    }
+
+    aside ::-webkit-scrollbar-thumb {
+        background-color: rgba(255, 255, 255, 0.18);
+    }
+
+    aside ::-webkit-scrollbar-thumb:hover {
+        background-color: rgba(45, 212, 191, 0.55);
+    }
+
+    @supports not selector(::-webkit-scrollbar) {
+        * {
+            scrollbar-width: thin;
+            scrollbar-color: rgba(100, 116, 139, 0.4) transparent;
+        }
+
+        aside * {
+            scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+        }
+    }
 }
 
 @layer components {
@@ -44,10 +99,11 @@
 
     /* ---------- Tables ---------- */
     .table-wrap { @apply overflow-x-auto; }
+    .table-wrap-sticky { @apply max-h-[72vh] overflow-auto; }
     .table { @apply w-full text-sm; }
     .table thead th {
-        @apply whitespace-nowrap border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-left text-[11px]
-               font-bold uppercase tracking-wider text-slate-500;
+        @apply sticky top-0 z-10 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-left text-[11px]
+               font-bold uppercase tracking-wider text-slate-500 shadow-[0_1px_0_0_theme(colors.slate.200)];
     }
     .table tbody td { @apply border-b border-slate-100 px-4 py-2.5 align-middle; }
     .table tbody tr { @apply transition-colors hover:bg-teal-50/40; }
@@ -76,6 +132,61 @@
                hover:bg-white/5 hover:text-white;
     }
     .side-link.active { @apply bg-teal-600/15 text-teal-300 shadow-[inset_3px_0_0_0] shadow-teal-400; }
+
+    /* ---------- POS Dark Comfort Mode ---------- */
+    body.pos-dark {
+        background-color: #0f1418;
+        color: #e2e8f0;
+    }
+    body.pos-dark .pos-surface {
+        background-color: #161d23 !important;
+        border-color: #27323c !important;
+        color: #e2e8f0;
+    }
+    body.pos-dark .pos-surface-muted {
+        background-color: #11171c !important;
+        border-color: #27323c !important;
+    }
+    body.pos-dark .pos-card {
+        background-color: #1c252d !important;
+        border-color: #2c3843 !important;
+        color: #f1f5f9;
+    }
+    body.pos-dark .pos-card:hover {
+        border-color: #14b8a6 !important;
+        background-color: #212d37 !important;
+    }
+    body.pos-dark .pos-input {
+        background-color: #11171c !important;
+        border-color: #33414e !important;
+        color: #f1f5f9 !important;
+    }
+    body.pos-dark .pos-input::placeholder {
+        color: #64748b !important;
+    }
+    body.pos-dark .pos-text-main {
+        color: #f1f5f9 !important;
+    }
+    body.pos-dark .pos-text-sub {
+        color: #94a3b8 !important;
+    }
+    body.pos-dark .pos-border {
+        border-color: #27323c !important;
+    }
+    body.pos-dark .pos-chip {
+        background-color: #24303a !important;
+        border-color: #33414e !important;
+        color: #cbd5e1 !important;
+    }
+    body.pos-dark .pos-chip:hover {
+        background-color: #2e3d49 !important;
+    }
+    body.pos-dark ::-webkit-scrollbar-thumb {
+        background-color: rgba(148, 163, 184, 0.25);
+    }
+    body.pos-dark ::-webkit-scrollbar-thumb:hover {
+        background-color: rgba(45, 212, 191, 0.55);
+    }
 }
 
 @media print {
@@ -84,6 +195,16 @@
     footer,
     .no-print {
         display: none !important;
+    }
+
+    .table-wrap-sticky {
+        max-height: none !important;
+        overflow: visible !important;
+    }
+
+    .table thead th {
+        position: static !important;
+        box-shadow: none !important;
     }
 
     body {

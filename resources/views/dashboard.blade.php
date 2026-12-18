@@ -1,7 +1,25 @@
 <x-app-layout>
     @php
         $isOwner = auth()->user()->isOwner();
-        $chartMax = $isOwner ? max(1, collect($chart)->max('value')) : 1;
+        $chartCol = $isOwner ? collect($chart) : collect();
+        $chartMax = $isOwner ? max(1, (float) $chartCol->max('value')) : 1;
+        $weekTotal = $isOwner ? (float) $chartCol->sum('value') : 0;
+        $weekAvg = $isOwner && $chartCol->count() > 0 ? $weekTotal / $chartCol->count() : 0;
+        $peakRow = $isOwner ? $chartCol->sortByDesc('value')->first() : null;
+        $peakDate = ($peakRow && ($peakRow['value'] ?? 0) > 0) ? $peakRow['date'] : null;
+        $shortRp = function (float $v): string {
+            if ($v <= 0) {
+                return '—';
+            }
+            if ($v >= 1_000_000) {
+                return rtrim(rtrim(number_format($v / 1_000_000, 1, ',', '.'), '0'), ',') . ' jt';
+            }
+            if ($v >= 1_000) {
+                return number_format($v / 1_000, 0, ',', '.') . ' rb';
+            }
+
+            return number_format($v, 0, ',', '.');
+        };
     @endphp
 
     <x-slot name="header">
@@ -45,17 +63,73 @@
 
         <div class="mb-6 grid gap-6 lg:grid-cols-3">
             <div class="card lg:col-span-2">
-                <div class="card-header"><h3 class="card-title">Penjualan 7 Hari Terakhir</h3></div>
+                <div class="card-header flex-wrap gap-2">
+                    <div>
+                        <h3 class="card-title">Penjualan 7 Hari Terakhir</h3>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-3 text-xs">
+                        <span class="rounded-md bg-slate-100 px-2.5 py-1 font-medium text-slate-600">
+                            Total: <strong class="font-mono text-gunmetal">{{ rp($weekTotal) }}</strong>
+                        </span>
+                        <span class="rounded-md bg-teal-50 px-2.5 py-1 font-medium text-teal-800">
+                            Rata-rata: <strong class="font-mono">{{ rp($weekAvg) }}/hr</strong>
+                        </span>
+                    </div>
+                </div>
                 <div class="card-body">
-                    <div class="flex h-56 items-end gap-3">
-                        @foreach ($chart as $day)
-                            @php $h = $day['value'] > 0 ? max(4, round($day['value'] / $chartMax * 100)) : 2; @endphp
-                            <div class="group flex h-full flex-1 flex-col items-center justify-end">
-                                <div class="mb-1 hidden whitespace-nowrap rounded bg-gunmetal px-2 py-1 text-[11px] font-semibold text-white group-hover:block">{{ rp($day['value']) }}</div>
-                                <div class="w-full rounded-t-md {{ $loop->last ? 'bg-orange-500' : 'bg-teal-600/80' }} transition group-hover:opacity-100" style="height: {{ $h }}%"></div>
-                                <div class="mt-2 text-[11px] font-medium text-slate-500">{{ $day['label'] }}</div>
-                            </div>
-                        @endforeach
+                    <div class="relative pt-7">
+                        {{-- Garis Grid Horizontal Halus --}}
+                        <div aria-hidden="true" class="pointer-events-none absolute inset-x-0 top-7 bottom-7 flex flex-col justify-between">
+                            <div class="border-t border-dashed border-slate-200"></div>
+                            <div class="border-t border-dashed border-slate-100"></div>
+                            <div class="border-t border-dashed border-slate-100"></div>
+                            <div class="border-t border-slate-200"></div>
+                        </div>
+
+                        <div class="relative flex h-56 items-end gap-2 sm:gap-3">
+                            @foreach ($chart as $day)
+                                @php
+                                    $val = (float) ($day['value'] ?? 0);
+                                    $h = $val > 0 ? max(6, round($val / $chartMax * 100)) : 2;
+                                    $isPeak = $peakDate && $day['date'] === $peakDate;
+                                    $barColor = $loop->last
+                                        ? 'bg-gradient-to-t from-orange-600 to-amber-400'
+                                        : ($isPeak
+                                            ? 'bg-gradient-to-t from-emerald-700 to-teal-400 ring-2 ring-emerald-200'
+                                            : 'bg-gradient-to-t from-teal-700/85 to-teal-500/85');
+                                @endphp
+                                <div class="group relative flex h-full flex-1 flex-col items-center justify-end">
+                                    {{-- Tooltip penuh saat hover --}}
+                                    <div class="pointer-events-none absolute -top-7 z-10 hidden whitespace-nowrap rounded-md bg-gunmetal px-2.5 py-1 text-[11px] font-semibold text-white shadow-md group-hover:block">
+                                        {{ rp($val) }}@if ($isPeak) · Tertinggi @endif
+                                    </div>
+
+                                    {{-- Label ringkas permanen di atas batang --}}
+                                    <div class="mb-1 text-[10px] font-mono font-bold {{ $isPeak ? 'text-emerald-700' : ($loop->last ? 'text-orange-600' : 'text-slate-500') }}">
+                                        {{ $shortRp($val) }}
+                                    </div>
+
+                                    <div class="w-full max-w-[48px] rounded-t-md {{ $barColor }} transition-all duration-200 group-hover:brightness-110"
+                                         style="height: {{ $h }}%"></div>
+
+                                    <div class="mt-2 flex flex-col items-center leading-tight">
+                                        <span class="text-[11px] {{ $loop->last ? 'font-bold text-gunmetal' : 'font-medium text-slate-500' }}">{{ $day['label'] }}</span>
+                                        @if ($isPeak)
+                                            <span class="mt-0.5 rounded bg-emerald-100 px-1 py-0.5 text-[9px] font-bold uppercase text-emerald-700">Puncak</span>
+                                        @endif
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+
+                    <div class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-[11px] text-slate-500">
+                        <div class="flex flex-wrap items-center gap-4">
+                            <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-teal-600"></span> Penjualan Harian</span>
+                            <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-emerald-500"></span> Omzet Tertinggi</span>
+                            <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-orange-500"></span> Hari Ini</span>
+                        </div>
+                        <span class="text-[10px] text-slate-400">Arahkan kursor pada batang untuk detail nominal penuh</span>
                     </div>
                 </div>
             </div>
@@ -102,7 +176,14 @@
                                 </td>
                             </tr>
                         @empty
-                            <tr><td class="py-6 text-center text-slate-500">Semua stok dalam batas aman. 👍</td></tr>
+                            <tr>
+                                <td class="py-8 text-center">
+                                    <div class="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-700 border border-emerald-200">
+                                        <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                                        Semua stok dalam batas aman
+                                    </div>
+                                </td>
+                            </tr>
                         @endforelse
                     </tbody>
                 </table>

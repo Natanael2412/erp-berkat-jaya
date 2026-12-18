@@ -292,7 +292,7 @@
                 </div>
             </form>
         </div>
-        <div class="table-wrap">
+        <div class="table-wrap table-wrap-sticky">
             <table class="table">
                 <thead>
                     <tr>

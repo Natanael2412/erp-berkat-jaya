@@ -528,9 +528,16 @@ class ReportController extends Controller
     {
         $html = view($view, $data)->render();
 
+        $dompdfDir = storage_path('framework/cache/dompdf');
+        if (! is_dir($dompdfDir)) {
+            @mkdir($dompdfDir, 0775, true);
+        }
+
         $options = new Options;
         $options->set('defaultFont', 'DejaVu Sans');
         $options->set('isRemoteEnabled', false);
+        $options->set('tempDir', $dompdfDir);
+        $options->set('fontCache', $dompdfDir);
 
         $dompdf = new Dompdf($options);
         $dompdf->loadHtml($html, 'UTF-8');

@@ -19,7 +19,7 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         // Produksi: password acak (atau SEED_DEFAULT_PASSWORD). Lokal: 'password' agar mudah dicoba.
-        $password = env('SEED_DEFAULT_PASSWORD') ?: (app()->isProduction() ? Str::password(16, symbols: false) : 'password');
+        $password = config('store.seed_default_password') ?: (app()->isProduction() ? Str::password(16, symbols: false) : 'password');
         $created = [];
 
         foreach ([
@@ -98,8 +98,9 @@ class DatabaseSeeder extends Seeder
 
         // Saat dijalankan melalui `php artisan migrate:fresh --seed` di lingkungan lokal/demo,
         // langsung isi skenario demo padat (Saldo Awal 30 Nov 2026 + Transaksi 1–13 Des 2026).
+        // Set SEED_DEMO_DATA=false di .env produksi bila ingin database bersih tanpa transaksi dummy.
         // Dilewati saat PHPUnit agar unit test mulai dari database bersih.
-        if (! app()->runningUnitTests()) {
+        if (! app()->runningUnitTests() && config('store.seed_demo_data', true)) {
             $this->call(FullYear2026Seeder::class);
         }
     }
