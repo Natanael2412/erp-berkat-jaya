@@ -26,6 +26,7 @@ class DatabaseSeeder extends Seeder
             ['Pemilik Toko', 'owner@toko.com', 'owner'],
             ['Admin Gudang', 'admin@toko.com', 'admin'],
             ['Kasir Toko', 'kasir@toko.com', 'cashier'],
+            ['Kasir Shift Siang', 'kasir2@toko.com', 'cashier'],
         ] as [$name, $email, $role]) {
             $user = User::firstOrNew(['email' => $email]);
             $isNew = ! $user->exists;
@@ -75,26 +76,21 @@ class DatabaseSeeder extends Seeder
             ]);
         }
 
-        Supplier::updateOrCreate(['code' => 'SUP-001'], [
-            'name' => 'PT Sinar Listrik Abadi',
-            'phone' => '021-5550001',
-            'address' => 'Glodok, Jakarta Barat',
-        ]);
-        Supplier::updateOrCreate(['code' => 'SUP-002'], [
-            'name' => 'CV Kabel Nusantara',
-            'phone' => '031-7770002',
-            'address' => 'Surabaya',
-        ]);
-        Supplier::updateOrCreate(['code' => 'SUP-003'], [
-            'name' => 'PT Philips Lighting Indonesia',
-            'phone' => '021-8899003',
-            'address' => 'Pulogadung, Jakarta Timur',
-        ]);
-        Supplier::updateOrCreate(['code' => 'SUP-004'], [
-            'name' => 'PT Broco & Schneider Distributor',
-            'phone' => '021-6623344',
-            'address' => 'Mangga Dua, Jakarta Barat',
-        ]);
+        foreach ([
+            ['SUP-001', 'PT Sinar Kabel Nusantara', '024-7601122', 'Kawasan Industri Terboyo, Semarang'],
+            ['SUP-002', 'PT Schneider Elektrik Jateng', '024-8412233', 'Jl. Pemuda, Semarang Tengah'],
+            ['SUP-003', 'CV Cahaya Lampu Makmur', '021-8899003', 'Pulogadung, Jakarta Timur'],
+            ['SUP-004', 'UD Broco & Uticon Sentosa', '021-6623344', 'Mangga Dua, Jakarta Barat'],
+            ['SUP-005', 'CV Bintang Instalasi Teknik', '024-3547788', 'Jl. MT Haryono, Semarang'],
+            ['SUP-006', 'PT Megah Peralatan Listrik', '031-7788990', 'Margomulyo, Surabaya'],
+        ] as [$code, $name, $phone, $address]) {
+            Supplier::updateOrCreate(['code' => $code], [
+                'name' => $name,
+                'phone' => $phone,
+                'address' => $address,
+                'is_active' => true,
+            ]);
+        }
 
         // Saat dijalankan melalui `php artisan migrate:fresh --seed` di lingkungan lokal/demo,
         // langsung isi skenario demo padat (Saldo Awal 30 Nov 2026 + Transaksi 1–13 Des 2026).

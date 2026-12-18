@@ -24,7 +24,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
-class FinalSmokeTest extends TestCase
+class SystemSmokeTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -244,22 +244,26 @@ class FinalSmokeTest extends TestCase
         Storage::fake('public');
         $this->seed(FullYear2026Seeder::class);
 
-        $asOfMax = '2026-12-13';
-        $endOfMax = '2026-12-13 23:59:59';
+        $asOfMax = '2026-12-19';
+        $endOfMax = '2026-12-19 23:59:59';
 
-        // 1. Seluruh jurnal seimbang & berada pada rentang 30 Nov – 13 Des 2026
+        // 1. Seluruh jurnal seimbang & berada pada rentang 30 Nov – 19 Des 2026
         $journals = Journal::with('lines')->get();
         $this->assertGreaterThan(0, $journals->count());
         foreach ($journals as $j) {
             $this->assertEqualsWithDelta($j->totalDebit(), $j->totalCredit(), 0.001, "Jurnal {$j->journal_number} tidak seimbang");
             $this->assertGreaterThanOrEqual('2026-11-30', $j->journal_date->toDateString(), "Jurnal {$j->journal_number} sebelum cutoff");
-            $this->assertLessThanOrEqual($asOfMax, $j->journal_date->toDateString(), "Jurnal {$j->journal_number} melewati 13 Des 2026");
+            $this->assertLessThanOrEqual($asOfMax, $j->journal_date->toDateString(), "Jurnal {$j->journal_number} melewati 19 Des 2026");
         }
         $this->assertEquals(0, Sale::where('sale_date', '>', $endOfMax)->count());
         $this->assertEquals(0, PurchaseOrder::where('order_date', '>', $asOfMax)->count());
         $this->assertEquals(0, StockMovement::where('movement_date', '>', $endOfMax)->count());
 
-        // 2. Neraca Saldo & Neraca seimbang per 13 Des 2026
+        $latestSale = Sale::orderByDesc('sale_date')->firstOrFail();
+        $this->assertEquals('2026-12-19', $latestSale->sale_date->toDateString());
+        $this->assertTrue($latestSale->sale_date->lte(now()), 'Timestamp transaksi 19 Des 2026 tidak boleh melebihi waktu saat ini');
+
+        // 2. Neraca Saldo & Neraca seimbang per 19 Des 2026
         $reports = app(ReportService::class);
         $this->assertTrue($reports->trialBalance($asOfMax)['balanced'], 'Neraca Saldo tidak seimbang');
         $this->assertTrue($reports->balanceSheet($asOfMax)['balanced'], 'Neraca tidak seimbang');
@@ -291,38 +295,42 @@ class FinalSmokeTest extends TestCase
         $this->assertEqualsWithDelta(0.0, $piutangAccount->balance(), 0.001, 'Saldo 1-1400 Piutang Usaha harus Rp 0');
         $this->assertEquals(0, \App\Models\OpeningBalanceItem::where('item_type', 'receivable')->count());
 
-        // 6. Verifikasi kepadatan data R8 (OB-202611-0001, 28 sales, 2 void, 4 PO, 4 GR, 4 retur, 3 write-off, 5 template, bukti dummy, audit_logs)
+        // 6. Verifikasi kepadatan data 1–19 Des 2026 (36 SKU, 6 supplier, OB-202611-0001, 80 sales, 3 void, 12 PO, 10 GR, 5 retur, 3 write-off, 9 template, bukti dummy, audit_logs)
         $this->assertTrue(Journal::where('journal_number', 'OB-202611-0001')->exists());
-        $this->assertGreaterThanOrEqual(25, Sale::count());
-        $this->assertLessThanOrEqual(30, Sale::count());
-        $this->assertEquals(2, Sale::where('status', 'void')->count());
-        $this->assertEquals(4, PurchaseOrder::count());
-        $this->assertEquals(4, \App\Models\GoodsReceipt::count());
-        $this->assertEquals(4, \App\Models\PurchaseReturn::count());
+        $this->assertEquals(36, Product::count());
+        $this->assertGreaterThanOrEqual(75, Sale::count());
+        $this->assertLessThanOrEqual(85, Sale::count());
+        $this->assertEquals(3, Sale::where('status', 'void')->count());
+        $this->assertEquals(12, PurchaseOrder::count());
+        $this->assertEquals(10, \App\Models\GoodsReceipt::count());
+        $this->assertEquals(5, \App\Models\PurchaseReturn::count());
         $this->assertEquals(1, \App\Models\PurchaseReturn::where('status', 'pending_replacement')->count());
-        $this->assertEquals(5, Journal::whereNotNull('template_type')->count());
+        $this->assertEquals(9, Journal::whereNotNull('template_type')->count());
         $this->assertGreaterThanOrEqual(1, ProductBatch::where('status', 'written_off')->count());
         $this->assertGreaterThanOrEqual(1, ProductBatch::where('quarantined_qty', '>', 0)->count());
         $this->assertGreaterThanOrEqual(3, StockMovement::where('type', 'write_off')->count());
         $this->assertGreaterThan(0, Account::where('code', Accounts::BEBAN_WRITEOFF)->firstOrFail()->balance());
+        $this->assertGreaterThanOrEqual(4, Product::whereColumn('current_stock', '<=', 'min_stock')->count());
 
-        // 3 transaksi TF/QRIS tanggal 13 Des sengaja tanpa bukti; lainnya punya file PNG valid di disk public
+        // 5–6 transaksi TF/QRIS tanggal 16–19 Des sengaja tanpa bukti; lainnya punya file PNG valid di disk public
         $missingProofSales = Sale::where('status', 'completed')
             ->whereIn('payment_method', ['transfer', 'qris'])
             ->whereNull('payment_proof')
             ->get();
-        $this->assertCount(3, $missingProofSales);
+        $this->assertGreaterThanOrEqual(5, $missingProofSales->count());
+        $this->assertLessThanOrEqual(6, $missingProofSales->count());
         foreach ($missingProofSales as $ms) {
-            $this->assertEquals('2026-12-13', $ms->sale_date->toDateString());
+            $this->assertGreaterThanOrEqual('2026-12-16', $ms->sale_date->toDateString());
+            $this->assertLessThanOrEqual('2026-12-19', $ms->sale_date->toDateString());
         }
 
         $uploadedSaleProofs = Sale::whereNotNull('payment_proof')->pluck('payment_proof');
-        $this->assertGreaterThanOrEqual(10, $uploadedSaleProofs->count());
+        $this->assertGreaterThanOrEqual(20, $uploadedSaleProofs->count());
         foreach ($uploadedSaleProofs as $path) {
             Storage::disk('public')->assertExists($path);
         }
 
-        $this->assertGreaterThanOrEqual(20, \App\Models\AuditLog::count());
+        $this->assertGreaterThanOrEqual(40, \App\Models\AuditLog::count());
 
         // 7. Keseimbangan Neraca pada mode Bulanan (Nov & Des 2026) & Tahunan (2026)
         foreach (['2026-11-30', '2026-12-31'] as $asOfDate) {

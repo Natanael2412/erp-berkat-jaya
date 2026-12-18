@@ -24,16 +24,10 @@ use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 /**
- * Pengujian terpadu untuk 10 Revisi Post-Bimbingan ERP Berkat Jaya (R1–R10):
- *  - R1: Audit Trail (audit_logs + updated_by + eksklusi password + halaman Owner-only)
- *  - R2: Bukti pembayaran TF/QRIS zero-bottleneck + filter Belum Ada Bukti + supplier proof + audit log
- *  - R3: Pencarian teks & filter supplier pada Buku Utang (PO + Saldo Awal)
- *  - R5: Seluruh label FIFO dihapus dari UI modul Persediaan (Produk & Stok, Detail Batch, Kartu Stok)
- *  - R6: Halaman POS tidak mengirim atau menampilkan nominal omzet hari ini
- *  - R8/R9/R10: Cutoff 30 Nov 2026, transaksi 1–13 Des 2026, total footer arsip persediaan awal,
- *               UI Piutang Awal tersembunyi, COA 1-1400 Piutang Usaha = Rp 0, Neraca & sub-ledger selisih Rp 0.
+ * Pengujian terpadu Audit Trail, Bukti Pembayaran, Pencarian Buku Utang, Keamanan POS,
+ * dan Keseimbangan Saldo Awal ERP Berkat Jaya.
  */
-class PostBimbinganRevisionTest extends TestCase
+class AuditTrailAndProofTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -267,8 +261,8 @@ class PostBimbinganRevisionTest extends TestCase
             ->assertSee('INV-OLD-2026-108')
             ->assertDontSee('INV-OLD-2026-101');
 
-        // Pencarian teks nama supplier (Kabel Nusantara)
-        $this->get(route('reports.payables', ['q' => 'Kabel Nusantara']))
+        // Pencarian teks nama supplier (Schneider Elektrik)
+        $this->get(route('reports.payables', ['q' => 'Schneider Elektrik']))
             ->assertOk()
             ->assertSee('INV-OLD-2026-108')
             ->assertDontSee('INV-OLD-2026-101');

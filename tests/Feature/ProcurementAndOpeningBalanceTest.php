@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
-class PostReviewRevisionTest extends TestCase
+class ProcurementAndOpeningBalanceTest extends TestCase
 {
     use RefreshDatabase;
 
