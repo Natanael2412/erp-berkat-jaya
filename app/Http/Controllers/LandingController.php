@@ -22,7 +22,7 @@ class LandingController extends Controller
                     ->with(['baseUnit', 'activeUnits.unit'])
                     ->whereHas('activeUnits', fn ($q) => $q->where('selling_price', '>', 0))
                     ->orderByDesc('current_stock')
-                    ->limit(8)
+                    ->orderBy('name')
                     ->get()
                     ->map(function (Product $p) {
                         $base = $p->activeUnits->firstWhere('unit_id', $p->base_unit_id);

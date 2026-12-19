@@ -24,8 +24,8 @@
         $storeInfo = $store ?? config('store');
         $whatsappNumber = preg_replace('/[^0-9]/', '', $storeInfo['whatsapp'] ?? '6281215095285');
         $phoneDisplay = $storeInfo['phone'] ?? '+62 812-1509-5285';
-        $mapsUrl = $storeInfo['maps_url'] ?? 'https://maps.google.com/maps?vet=10CAAQoqAOahcKEwjAu4GyqsGXAxUAAAAAHQAAAAAQCQ..i&udm&fvr=1&pvq=Cg0vZy8xMXM3NjJsNHNzIhYKEHRva28gYmVya2F0IGpheWEQAhgD&lqi=ChB0b2tvIGJlcmthdCBqYXlhWhIiEHRva28gYmVya2F0IGpheWGSARFlbGVjdHJvbmljc19zdG9yZQ&cs=1&um=1&ie=UTF-8&fb=1&gl=id&sa=X&ftid=0x2e708bb91ad3ac63:0x758c36b20c854421';
-        $mapsEmbed = $storeInfo['maps_embed'] ?? 'https://maps.google.com/maps?q=toko+berkat+jaya&ftid=0x2e708bb91ad3ac63:0x758c36b20c854421&hl=id&z=16&output=embed';
+        $mapsUrl = $storeInfo['maps_url'] ?? 'https://maps.google.com/maps?q=Toko+Berkat+Jaya,+Jl.+Baterman+Besar+No.277,+Kembangsari,+Kec.+Semarang+Tengah,+Kota+Semarang,+Jawa+Tengah+50133&ftid=0x2e708bb91ad3ac63:0x758c36b20c854421&hl=id';
+        $mapsEmbed = $storeInfo['maps_embed'] ?? 'https://maps.google.com/maps?q=Jl.+Baterman+Besar+No.277,+Kembangsari,+Kec.+Semarang+Tengah,+Kota+Semarang,+Jawa+Tengah+50133&hl=id&z=17&output=embed';
 
         // Normalisasi produk etalase (data real dari DB; fallback statis hanya jika DB kosong)
         $catalogItems = collect();
@@ -67,23 +67,26 @@
         $classifyProduct = function (string $sku, string $name): array {
             $s = strtoupper($sku);
             $n = mb_strtolower($name);
-            if (str_starts_with($s, 'KBL') || str_contains($n, 'kabel')) {
+            if (str_starts_with($s, 'KBL') || (str_contains($n, 'kabel') && ! str_contains($n, 'stop kontak'))) {
                 return ['key' => 'kabel', 'label' => 'Kabel Listrik', 'bg' => 'from-emerald-50 to-teal-50/70', 'iconBg' => 'bg-emerald-100 text-emerald-700', 'ring' => 'border-emerald-200/80'];
             }
-            if (str_starts_with($s, 'LMP') || str_contains($n, 'lampu') || str_contains($n, 'led')) {
+            if (str_starts_with($s, 'LMP') || str_contains($n, 'lampu') || str_contains($n, 'led') || str_contains($n, 'fitting')) {
                 return ['key' => 'lampu', 'label' => 'Lampu & LED', 'bg' => 'from-amber-50 to-orange-50/60', 'iconBg' => 'bg-amber-100 text-amber-700', 'ring' => 'border-amber-200/80'];
             }
-            if (str_starts_with($s, 'MCB') || str_contains($n, 'mcb') || str_contains($n, 'panel')) {
+            if (str_starts_with($s, 'MCB') || str_contains($n, 'mcb') || str_contains($n, 'elcb') || str_contains($n, 'panel')) {
                 return ['key' => 'mcb', 'label' => 'MCB & Panel', 'bg' => 'from-rose-50 to-orange-50/60', 'iconBg' => 'bg-rose-100 text-rose-700', 'ring' => 'border-rose-200/80'];
             }
-            if (str_starts_with($s, 'SKL') || str_starts_with($s, 'STK') || str_starts_with($s, 'ACC') || str_contains($n, 'saklar') || str_contains($n, 'stop kontak')) {
+            if (str_starts_with($s, 'SKL') || str_starts_with($s, 'STK') || str_starts_with($s, 'ACC') || str_contains($n, 'saklar') || str_contains($n, 'stop kontak') || str_contains($n, 'steker')) {
                 return ['key' => 'saklar', 'label' => 'Saklar & Stop Kontak', 'bg' => 'from-teal-50 to-cyan-50/70', 'iconBg' => 'bg-teal-100 text-teal-700', 'ring' => 'border-teal-200/80'];
             }
+            if (str_starts_with($s, 'AKS-PIP') || str_starts_with($s, 'AKS-KLM') || str_starts_with($s, 'AKS-INB') || str_starts_with($s, 'PIP') || str_contains($n, 'pipa') || str_contains($n, 'conduit') || str_contains($n, 'klem') || str_contains($n, 'inbow dus')) {
+                return ['key' => 'pipa', 'label' => 'Pipa & Conduit', 'bg' => 'from-sky-50 to-blue-50/70', 'iconBg' => 'bg-sky-100 text-sky-700', 'ring' => 'border-sky-200/80'];
+            }
 
-            return ['key' => 'lainnya', 'label' => 'Komponen Listrik', 'bg' => 'from-slate-50 to-sky-50/70', 'iconBg' => 'bg-sky-100 text-sky-700', 'ring' => 'border-slate-200'];
+            return ['key' => 'teknik', 'label' => 'Alat Teknik & Aksesoris', 'bg' => 'from-purple-50 to-indigo-50/70', 'iconBg' => 'bg-purple-100 text-purple-700', 'ring' => 'border-purple-200/80'];
         };
 
-        $catalogData = $catalogItems->map(function (array $p) use ($classifyProduct) {
+        $classified = $catalogItems->map(function (array $p) use ($classifyProduct) {
             $meta = $classifyProduct($p['sku'], $p['name']);
 
             return array_merge($p, [
@@ -94,7 +97,33 @@
                 'header_ring' => $meta['ring'],
                 'search_blob' => mb_strtolower($p['name'] . ' ' . $p['sku'] . ' ' . $meta['label']),
             ]);
-        })->values();
+        });
+
+        // Susun merata lintas 6 kategori (round-robin) agar 12 produk pertama langsung mewakili seluruh kategori
+        $catOrder = ['kabel', 'lampu', 'saklar', 'mcb', 'pipa', 'teknik'];
+        $groupedByCat = [];
+        foreach ($catOrder as $ck) {
+            $groupedByCat[$ck] = $classified->where('category', $ck)->values()->all();
+        }
+        $interleaved = collect();
+        $maxBucket = max(array_map('count', $groupedByCat) ?: [0]);
+        for ($i = 0; $i < $maxBucket; $i++) {
+            foreach ($catOrder as $ck) {
+                if (isset($groupedByCat[$ck][$i])) {
+                    $interleaved->push($groupedByCat[$ck][$i]);
+                }
+            }
+        }
+        $catalogData = $interleaved->values();
+        $categoryCounts = [
+            'all' => $catalogData->count(),
+            'kabel' => count($groupedByCat['kabel']),
+            'lampu' => count($groupedByCat['lampu']),
+            'saklar' => count($groupedByCat['saklar']),
+            'mcb' => count($groupedByCat['mcb']),
+            'pipa' => count($groupedByCat['pipa']),
+            'teknik' => count($groupedByCat['teknik']),
+        ];
 
         $faqs = [
             [
@@ -349,7 +378,7 @@
                 </a>
 
                 {{-- Kategori 5: Pipa & Conduit --}}
-                <a href="#produk" @click="$dispatch('select-cat', 'all')" class="group p-5 rounded-2xl bg-slate-50 hover:bg-sky-50/70 border border-slate-200/80 hover:border-sky-300 transition-all text-center flex flex-col items-center hover:-translate-y-0.5 hover:shadow-sm">
+                <a href="#produk" @click="$dispatch('select-cat', 'pipa')" class="group p-5 rounded-2xl bg-slate-50 hover:bg-sky-50/70 border border-slate-200/80 hover:border-sky-300 transition-all text-center flex flex-col items-center hover:-translate-y-0.5 hover:shadow-sm">
                     <div class="w-14 h-14 rounded-2xl bg-sky-100 text-sky-700 flex items-center justify-center mb-3 group-hover:scale-110 transition">
                         <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h10a3 3 0 013 3v10M4 11h7a2 2 0 012 2v7M4 5v8m9 7h6"/></svg>
                     </div>
@@ -358,12 +387,12 @@
                 </a>
 
                 {{-- Kategori 6: Alat Teknik --}}
-                <a href="#produk" @click="$dispatch('select-cat', 'all')" class="group p-5 rounded-2xl bg-slate-50 hover:bg-purple-50/70 border border-slate-200/80 hover:border-purple-300 transition-all text-center flex flex-col items-center hover:-translate-y-0.5 hover:shadow-sm">
+                <a href="#produk" @click="$dispatch('select-cat', 'teknik')" class="group p-5 rounded-2xl bg-slate-50 hover:bg-purple-50/70 border border-slate-200/80 hover:border-purple-300 transition-all text-center flex flex-col items-center hover:-translate-y-0.5 hover:shadow-sm">
                     <div class="w-14 h-14 rounded-2xl bg-purple-100 text-purple-700 flex items-center justify-center mb-3 group-hover:scale-110 transition">
                         <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
                     </div>
                     <h3 class="font-bold text-slate-900 text-sm">Alat Teknik</h3>
-                    <p class="text-xs text-slate-500 mt-1">Tang, Tespen, Multitester & Isolasi Listrik</p>
+                    <p class="text-xs text-slate-500 mt-1">Tespen, Isolasi, Cable Ties & Exhaust Fan</p>
                 </a>
             </div>
         </div>
@@ -375,6 +404,7 @@
              x-data="{
                 cat: 'all',
                 q: '',
+                showAll: false,
                 items: @js($catalogData->map(fn ($p) => ['sku' => $p['sku'], 'category' => $p['category'], 'blob' => $p['search_blob']])->values()),
                 matches(category, blob) {
                     const okCat = this.cat === 'all' || this.cat === category;
@@ -382,11 +412,16 @@
                     const okQ = !term || blob.includes(term);
                     return okCat && okQ;
                 },
+                isCardVisible(idx, category, blob) {
+                    if (!this.matches(category, blob)) return false;
+                    if (this.cat === 'all' && this.q.trim() === '' && !this.showAll && idx >= 12) return false;
+                    return true;
+                },
                 get visibleCount() {
                     return this.items.filter(i => this.matches(i.category, i.blob)).length;
                 }
              }"
-             @select-cat.window="cat = $event.detail">
+             @select-cat.window="cat = $event.detail; showAll = true">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="flex flex-col md:flex-row md:items-end justify-between mb-6 gap-4">
                 <div>
@@ -400,7 +435,7 @@
                 </a>
             </div>
 
-            {{-- Filter Pill Kategori & Live Search Instan --}}
+            {{-- Filter Pill 6 Kategori & Live Search Instan --}}
             <div class="mb-8 flex flex-col lg:flex-row lg:items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
                 <div class="flex flex-wrap items-center gap-2">
                     @foreach ([
@@ -409,19 +444,25 @@
                         'lampu' => 'Lampu & LED',
                         'saklar' => 'Saklar & Stop Kontak',
                         'mcb' => 'MCB & Panel',
+                        'pipa' => 'Pipa & Conduit',
+                        'teknik' => 'Alat Teknik',
                     ] as $catKey => $catLabel)
                         <button type="button"
                                 @click="cat = '{{ $catKey }}'"
                                 :class="cat === '{{ $catKey }}'
                                     ? 'bg-brand-teal text-white border-brand-teal shadow-sm'
                                     : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'"
-                                class="rounded-xl border px-3.5 py-2 text-xs font-bold transition">
-                            {{ $catLabel }}
+                                class="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition">
+                            <span>{{ $catLabel }}</span>
+                            <span class="rounded-full px-1.5 py-0.5 text-[10px] font-mono"
+                                  :class="cat === '{{ $catKey }}' ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600'">
+                                {{ $categoryCounts[$catKey] ?? 0 }}
+                            </span>
                         </button>
                     @endforeach
                 </div>
 
-                <div class="relative w-full lg:w-72">
+                <div class="relative w-full lg:w-64 shrink-0">
                     <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
                         <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
                     </span>
@@ -439,8 +480,8 @@
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                @foreach($catalogData as $p)
-                    <div x-show="matches('{{ $p['category'] }}', @js($p['search_blob']))"
+                @foreach($catalogData as $idx => $p)
+                    <div x-show="isCardVisible({{ $idx }}, '{{ $p['category'] }}', @js($p['search_blob']))"
                          x-transition.opacity.duration.200ms
                          class="group bg-white rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-lg hover:border-teal-300/80 transition-all duration-200 overflow-hidden flex flex-col justify-between">
                         <div>
@@ -457,8 +498,10 @@
                                                 <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
                                             @elseif ($p['category'] === 'saklar')
                                                 <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="12" cy="12" r="4"/><path stroke-linecap="round" d="M10.5 12h.01M13.5 12h.01"/></svg>
+                                            @elseif ($p['category'] === 'pipa')
+                                                <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h10a3 3 0 013 3v10M4 11h7a2 2 0 012 2v7M4 5v8m9 7h6"/></svg>
                                             @else
-                                                <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+                                                <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
                                             @endif
                                         </div>
                                         <div class="leading-tight">
@@ -509,6 +552,18 @@
                     </div>
                 @endforeach
             </div>
+
+            {{-- Tombol Lihat Semua / Ringkas saat mode Semua Produk --}}
+            @if ($catalogData->count() > 12)
+                <div x-show="cat === 'all' && q.trim() === ''" class="mt-8 text-center">
+                    <button type="button"
+                            @click="showAll = !showAll"
+                            class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 shadow-sm hover:border-brand-teal hover:text-brand-teal transition">
+                        <span x-text="showAll ? 'Tampilkan Lebih Ringkas (12 Produk)' : 'Lihat Semua {{ $catalogData->count() }} Produk'"></span>
+                        <svg class="h-4 w-4 transition-transform" :class="showAll ? 'rotate-180' : ''" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                    </button>
+                </div>
+            @endif
 
             {{-- Empty State jika filter/pencarian tidak menemukan produk --}}
             <div x-cloak x-show="visibleCount === 0" class="mt-4 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
@@ -640,7 +695,7 @@
                                 <div>
                                     <div class="font-bold text-slate-900">Alamat Toko:</div>
                                     <div class="text-slate-600 leading-relaxed mt-0.5">
-                                        {{ $storeInfo['address'] ?? 'Toko Berkat Jaya - Toko Alat Listrik, Elektronik & Komponen Instalasi' }}
+                                        {{ $storeInfo['address'] ?? 'Jl. Baterman Besar No.277, Kembangsari, Kec. Semarang Tengah, Kota Semarang, Jawa Tengah 50133' }}
                                     </div>
                                 </div>
                             </div>

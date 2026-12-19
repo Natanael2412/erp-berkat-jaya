@@ -467,7 +467,8 @@
                         { key: 'kabel', label: 'Kabel' },
                         { key: 'lampu', label: 'Lampu' },
                         { key: 'saklar', label: 'Saklar & Stop Kontak' },
-                        { key: 'mcb', label: 'MCB' }
+                        { key: 'mcb', label: 'MCB' },
+                        { key: 'aksesoris', label: 'Pipa & Aksesoris' }
                     ],
                     products: @json($products),
                     cart: [],
@@ -498,11 +499,11 @@
                     productCategory(p) {
                         const sku = (p.sku || '').toUpperCase();
                         const name = (p.name || '').toLowerCase();
-                        if (sku.startsWith('KBL') || name.includes('kabel') || p.has_rolls) return 'kabel';
-                        if (sku.startsWith('LMP') || name.includes('lampu') || name.includes('led')) return 'lampu';
-                        if (sku.startsWith('MCB') || name.includes('mcb') || name.includes('panel')) return 'mcb';
-                        if (sku.startsWith('SKL') || sku.startsWith('STK') || name.includes('saklar') || name.includes('stop kontak')) return 'saklar';
-                        return 'lainnya';
+                        if (sku.startsWith('KBL') || p.has_rolls || (name.includes('kabel') && !name.includes('stop kontak'))) return 'kabel';
+                        if (sku.startsWith('LMP') || name.includes('lampu') || name.includes('led') || name.includes('fitting')) return 'lampu';
+                        if (sku.startsWith('MCB') || name.includes('mcb') || name.includes('elcb') || name.includes('panel')) return 'mcb';
+                        if (sku.startsWith('SKL') || sku.startsWith('STK') || name.includes('saklar') || name.includes('stop kontak') || name.includes('steker')) return 'saklar';
+                        return 'aksesoris';
                     },
 
                     categoryCount(key) {
