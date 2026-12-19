@@ -25,6 +25,7 @@
 /vendor
 /repomix*.xml
 /repomix*.txt
+/*.sql
 _ide_helper.php
 Homestead.json
 Homestead.yaml
