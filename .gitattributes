@@ -5,11 +5,7 @@
 *.html diff=html
 *.md diff=markdown
 *.php diff=php
-*.sh text eol=lf
 
-/.editorconfig export-ignore
 /.github export-ignore
 /phpunit.xml export-ignore
 /tests export-ignore
-CHANGELOG.md export-ignore
-.styleci.yml export-ignore
